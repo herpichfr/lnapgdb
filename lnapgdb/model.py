@@ -242,13 +242,26 @@ def add_columns_from_json(table_class):
 
 def sync_schema(engine, db_schema):
     """
-    Idempotently add the ra_deg/dec_deg columns and their indexes to an
-    existing primary_table, without touching anything else. Safe to re-run
-    against an already-synced, populated dev/cyc/prod schema.
+    Idempotently bring an existing primary_table up to date with the models,
+    without touching anything else. Safe to re-run against an already-synced,
+    populated dev/cyc/prod schema:
+
+    - add the ra_deg/dec_deg columns and their indexes;
+    - retype "UTDATE" from double precision to varchar. It was declared Float
+      before bb8ed55 but holds a YYYY-MM-DD date, and create_all never alters
+      an existing column. The -99 placeholder becomes NULL rather than the
+      text '-99.0'. Skipped if the column is already varchar.
     """
     alter_statements = [
         f'ALTER TABLE {db_schema}.primary_table ADD COLUMN IF NOT EXISTS ra_deg  double precision;',
         f'ALTER TABLE {db_schema}.primary_table ADD COLUMN IF NOT EXISTS dec_deg double precision;',
+        f'DO $$ BEGIN '
+        f'IF EXISTS (SELECT 1 FROM information_schema.columns '
+        f"WHERE table_schema = '{db_schema}' AND table_name = 'primary_table' "
+        f"AND column_name = 'UTDATE' AND data_type = 'double precision') THEN "
+        f'ALTER TABLE {db_schema}.primary_table ALTER COLUMN "UTDATE" TYPE varchar '
+        f'USING CASE WHEN "UTDATE" = -99 THEN NULL ELSE "UTDATE"::text END; '
+        f'END IF; END $$;',
     ]
     index_statements = [
         f'CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_primary_table_ra_deg  ON {db_schema}.primary_table (ra_deg);',
@@ -269,7 +282,7 @@ def sync_schema(engine, db_schema):
             print(f"Executing: {statement}")
             conn.execute(text(statement))
 
-    print("Schema sync complete: ra_deg/dec_deg columns and indexes are present.")
+    print("Schema sync complete: ra_deg/dec_deg columns and indexes are present, UTDATE is varchar.")
 
 
 def backfill_coords(engine, db_schema, batch_size=5000):
