@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily lnapgdb SPARC4 ingestion report, after the 10:00-16:00 ingestion window
+
+[Timer]
+OnCalendar=*-*-* 16:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

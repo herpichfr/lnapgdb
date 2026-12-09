@@ -39,5 +39,12 @@
       "failed_directory": "$ROBOCAM_FAILED_PATH",
       "model_name": "robocam.json"
     }
+  },
+
+  "reporting": {
+    "instruments": ["sparc4"],
+    "ccb_pending_keywords": {
+      "sparc4": ["WPPOSSEQ", "SDKVRSN", "HWSYNC", "TFOCSTAT"]
+    }
   }
 }

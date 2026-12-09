@@ -24,6 +24,7 @@ lnapgdb-database-checker = "lnapgdb.database_checker:main"
 lnapgdb-insert-db = "lnapgdb.insertdb:main"
 lnapgdb-retry-missing = "lnapgdb.retry_missing:main"
 lnapgdb-build-model = "lnapgdb.model:main"
+lnapgdb-ingest-report = "lnapgdb.ingest_report:main"
 
 [tool.setuptools]
 packages = ["lnapgdb"]

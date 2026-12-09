@@ -91,6 +91,7 @@ console commands onto your `PATH` (inside the virtualenv):
 - `lnapgdb-insert-db`
 - `lnapgdb-retry-missing`
 - `lnapgdb-build-model`
+- `lnapgdb-ingest-report`
 
 `pip install -r requirements.txt` still works too — it simply runs the same
 editable install.
@@ -133,6 +134,86 @@ All log files (main run logs, failed-file logs, missing-file reports, etc.)
 are written to a `logs/` folder in the **home directory of the user running
 the code** (`~/logs`), which is created automatically if it doesn't exist
 yet. Log files are never written inside the package/installation directory.
+
+### 📧 Daily ingestion report
+
+`python -m lnapgdb.ingest_report` (or `lnapgdb-ingest-report`) builds the
+ingestion report of one instrument for one night and, with `--send`, e-mails
+it. It cross-checks the raw files on disk, the rows in the database (read
+only) and the issue log that `observation_manager` writes to
+`~/logs/ingest_issues/<instrument>_<night>.jsonl`, and always saves the report
+as `.txt` and `.html` (plus a `.csv` of the files missing from the database,
+or recorded there under a different path) in `~/logs/ingest_reports/`.
+
+```bash
+. credentials/env.sh   # raw-data mount points
+python -m lnapgdb.ingest_report                              # yesterday, SPARC4, build and save only
+python -m lnapgdb.ingest_report --night 20261207 --instrument sparc4 --db_schema dev
+python -m lnapgdb.ingest_report --night 20261207 --send --to me@example.org   # e-mail to a test recipient
+```
+
+Options: `--night YYYYMMDD` (default yesterday), `--instrument` (must be listed
+in `reporting.instruments` of `config/config.json`), `--db_schema`, `--config`,
+`--send`, `--to` (overrides the recipients in `smtp.json`). The subject reads
+`[lnapgdb][SPARC4][dev] 20261207 OK: 1067/1067 ingested, 0 failed`, with
+`ATTENTION` instead of `OK` when a file is missing, rejected or failed to
+insert, or a keyword appears that is neither in the model nor listed as
+pending. A misnamed night folder (see below) whose files are dated on the
+reported night (e.g. `20271207` for `20261207`) is not counted in that night:
+it gets its own section, with how many of its files are in the database
+anyway, and turns the status to `ATTENTION`; misnamed folders of other nights
+are listed under the folder anomalies. A file already in the database but under a
+different `raw_path` (folder renamed or moved after ingestion) is found by its
+`FILENAME`, counted as ingested, listed in its own section and turns the status
+to `ATTENTION` until the stored `raw_path` is updated.
+
+`reporting.ccb_pending_keywords` in `config/config.json` lists, per instrument,
+the header keywords added without DXU CCB approval: they stay out of the model
+and are reported in their own section. When the night has no issue log, the
+header keywords outside the model are taken from a scan of the primary headers
+of the night's files (marked as such in the report), and the sections that only
+the issue log can fill say "Not available: no issue log for this night".
+
+#### Night-folder policy
+
+An instrument with `"enforce_night_folder": true` in `config/config.json`
+(SPARC4) only ingests files that sit under its `raw_data_directory` in a
+correctly named night folder: the nearest parent folder is named `YYYYMMDD`,
+is a valid date, is not in the future, and the `DATE-OBS` of the header (when
+present) is that date or the following one (OPD is UTC-3). Any other file is
+rejected with a CRITICAL message "is in a misnamed night folder" (recorded in
+the issue log as a rejected file, listed with the cause "misnamed night
+folder" in the report). Files outside the raw directory are not checked.
+
+Sending needs `credentials/smtp.json` (gitignored; never commit it). Without
+it, or if a key is missing, `--send` saves the report files, then fails with a
+message and a non-zero exit status.
+
+```json
+{
+  "host": "smtp.gmail.com",
+  "port": 587,
+  "username": "sender@example.org",
+  "password": "<google app password>",
+  "from": "sender@example.org",
+  "to": ["recipient1@example.org", "recipient2@example.org"]
+}
+```
+
+`host` and `port` default to `smtp.gmail.com` and `587` (STARTTLS). For Gmail
+the password must be an app password, not the account password.
+
+To send the report every day at 16:30 (after the 10:00-16:00 ingestion window),
+install the user timer from `deploy/systemd/`:
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp deploy/systemd/lnapgdb-sparc4-report.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now lnapgdb-sparc4-report.timer
+systemctl --user list-timers lnapgdb-sparc4-report.timer
+```
+
 ---
 
 ## 📁 FITS Format
