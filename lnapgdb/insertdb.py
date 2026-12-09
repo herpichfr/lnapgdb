@@ -145,6 +145,13 @@ class InsertDB:
         result = conn.execute(fallback_query, {"count": count})
         return [row[0] for row in result.fetchall()]
 
+    @staticmethod
+    def _instrument_table(instrume):
+        """Maps a header INSTRUME value to its child table name (lowercase)."""
+        if instrume is None or pd.isna(instrume) or not str(instrume).strip():
+            raise ValueError("missing INSTRUME value")
+        return str(instrume).lower()
+
     def insert_batch(self, primary_df, instrument_df, db_schema=None):
         if primary_df.empty:
             self.logger.warning(
@@ -152,10 +159,26 @@ class InsertDB:
             return False, 0
 
         target_schema = db_schema or self.db_schema
-        instrument = primary_df['INSTRUME'].iloc[0].lower()
         batch_size = len(primary_df)
 
         try:
+            # NOTE: A batch may mix instruments (service mode processes all
+            # new files of every watched directory at once). The child table
+            # is therefore resolved per row, and instrument_df is the column
+            # UNION across instruments, so each group is written to its own
+            # table with only the columns it actually has values for.
+            # primary_df and instrument_df are row-aligned by position.
+            tables = pd.Series(
+                [self._instrument_table(v) for v in primary_df['INSTRUME']]
+            )
+            groups = tables.groupby(tables, sort=False).indices
+
+            if len(groups) > 1:
+                counts = ", ".join(
+                    f"{table}={len(pos)}" for table, pos in groups.items())
+                self.logger.info(
+                    f"Batch contains {len(groups)} instruments: {counts}")
+
             with self.engine.begin() as conn:
                 # NO TABLE LOCK NEEDED!
                 # Fetch N unique sequence IDs atomically from Postgres
@@ -170,8 +193,13 @@ class InsertDB:
 
                 p_df_batch.to_sql(
                     'primary_table', con=conn, schema=target_schema, if_exists='append', index=False)
-                i_df_batch.to_sql(
-                    instrument, con=conn, schema=target_schema, if_exists='append', index=False)
+
+                for table, pos in groups.items():
+                    # NOTE: all-null columns belong to other instruments
+                    # (union of columns); 'id' is never null so it is kept.
+                    group_df = i_df_batch.iloc[pos].dropna(axis=1, how='all')
+                    group_df.to_sql(
+                        table, con=conn, schema=target_schema, if_exists='append', index=False)
 
             self.logger.info(f"Successfully committed {
                              batch_size} records (Batch mode).")
@@ -182,10 +210,10 @@ class InsertDB:
                 f"Batch insertion failed. Reason: {e}. "
                 "Falling back to row-by-row insertion to isolate the bad file(s)."
             )
-            return self._insert_row_by_row(primary_df, instrument_df, target_schema, instrument)
+            return self._insert_row_by_row(primary_df, instrument_df, target_schema)
 
     def _insert_row_by_row(
-        self, primary_df, instrument_df, target_schema, instrument
+        self, primary_df, instrument_df, target_schema
     ):
         """Slow path: Inserts rows individually without table locking deadlocks."""
         successful_inserts = 0
@@ -193,10 +221,14 @@ class InsertDB:
 
         for i in range(len(primary_df)):
             p_row = primary_df.iloc[[i]].copy()
-            i_row = instrument_df.iloc[[i]].copy()
+            # NOTE: drop the all-null columns of other instruments (union of
+            # columns in instrument_df); they do not exist in this row's table.
+            i_row = instrument_df.iloc[[i]].dropna(axis=1, how='all').copy()
             filename = p_row["FILENAME"].iloc[0]
 
             try:
+                instrument = self._instrument_table(p_row["INSTRUME"].iloc[0])
+
                 with self.engine.begin() as conn:
                     # Atomically fetch next sequence ID directly without table locking
                     seq_query = text(f"""
