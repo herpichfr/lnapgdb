@@ -8,7 +8,8 @@
       "description": "Simultaneous Polarimeter and Rapid Camera for Surveys (SPARC4) is a multi-channel imager and polarimeter designed for the 1.6m telescope at the Pico dos Dias Observatory in Brazil. It allows for simultaneous observations in four different wavelength bands, making it ideal for studying variable stars, exoplanets, and other transient phenomena.",
       "raw_data_directory": "$SPARC4_PATH",
       "failed_directory": "$SPARC4_FAILED_PATH",
-      "model_name": "sparc4.json"
+      "model_name": "sparc4.json",
+      "enforce_night_folder": true
     },
     "echarpe": {
       "name": "ECHARPE",

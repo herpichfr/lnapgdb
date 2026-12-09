@@ -102,6 +102,13 @@ class InsertDB:
         )
         self.engine = create_engine(db_url)
 
+        # NOTE: Files the last insert_batch() call could not insert, one
+        # {'file', 'instrument', 'reason'} dict each, filled by the
+        # row-by-row path. Kept as an attribute so insert_batch()'s
+        # (bool, int) return contract stays unchanged; the caller reads it
+        # after the call to log which files failed and why.
+        self.last_insert_failures = []
+
     def _load_config(self, config_path):
         with open(config_path, 'r') as f:
             return load(f)
@@ -153,6 +160,8 @@ class InsertDB:
         return str(instrume).lower()
 
     def insert_batch(self, primary_df, instrument_df, db_schema=None):
+        self.last_insert_failures = []
+
         if primary_df.empty:
             self.logger.warning(
                 "Primary dataframe is empty. No data to insert.")
@@ -225,6 +234,7 @@ class InsertDB:
             # columns in instrument_df); they do not exist in this row's table.
             i_row = instrument_df.iloc[[i]].dropna(axis=1, how='all').copy()
             filename = p_row["FILENAME"].iloc[0]
+            instrument = None
 
             try:
                 instrument = self._instrument_table(p_row["INSTRUME"].iloc[0])
@@ -271,6 +281,15 @@ class InsertDB:
                     f"Failed to ingest file '{filename}'. Reason: {e}"
                 )
                 failed_files.append(filename)
+                # NOTE: first line of the exception only: SQLAlchemy appends
+                # the whole SQL statement and bound parameters after it.
+                reason = (str(e).strip().splitlines() or [type(e).__name__])[0]
+                self.last_insert_failures.append({
+                    'file': (p_row["raw_path"].iloc[0]
+                             if "raw_path" in p_row.columns else filename),
+                    'instrument': instrument,
+                    'reason': reason[:300],
+                })
 
         self.logger.info(
             f"Row-by-row recovery complete. Inserted: {successful_inserts},"

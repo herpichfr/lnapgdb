@@ -14,17 +14,20 @@ Copyright (c) 2026, LNA - Laboratório Nacional de Astrofísica, Brazil. All rig
 """
 
 import os
+import re
 import glob
+import json
 from json import load
 import time
 import argparse
 import logging
 import subprocess
 from datetime import datetime
+from pathlib import Path
 
 try:
     from .log_utils import setup_logging, get_log_dir, ensure_not_root, close_and_timestamp_logfile
-    from .data_collector import DataCollector
+    from .data_collector import DataCollector, normalise_issue
     from .insertdb import InsertDB
     from .file_watcher import FileWatcher
     # from .database_checker import DatabaseChecker
@@ -35,7 +38,7 @@ except ImportError:
     import sys
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from lnapgdb.log_utils import setup_logging, get_log_dir, ensure_not_root, close_and_timestamp_logfile
-    from lnapgdb.data_collector import DataCollector
+    from lnapgdb.data_collector import DataCollector, normalise_issue
     from lnapgdb.insertdb import InsertDB
     from lnapgdb.file_watcher import FileWatcher
 
@@ -114,6 +117,120 @@ def get_schema_from_branch(branch):
         return 'public'
     else:
         return 'public'
+
+
+_NIGHT_DIR_RE = re.compile(r'^\d{8}$')
+_ISSUE_SAMPLE_LIMIT = 5
+
+
+def night_from_path(path):
+    """
+    Night (YYYYMMDD) of a raw file: the nearest path component above the file
+    whose name is exactly eight digits, or 'unknown' when there is none.
+    """
+    for part in reversed(Path(str(path)).parts[:-1]):
+        if _NIGHT_DIR_RE.match(part):
+            return part
+    return 'unknown'
+
+
+def record_ingest_issues(manager, mode, db_schema, collector,
+                         inserter=None, insert_error=None):
+    """
+    Append what one collect+insert cycle found to the per-instrument/night
+    JSON Lines files read by lnapgdb.ingest_report:
+    <log dir>/ingest_issues/<instrument>_<night>.jsonl.
+
+    Per (instrument, night) present in the batch it writes one 'batch'
+    summary, the AGGREGATED warning/error messages ('aggregate': keyed by
+    level, message template and header key, with a count and a few sample
+    files/values) and one COMPLETE record per rejected file ('rejected') and
+    per file the database refused ('insert_failed').
+
+    `collector` supplies DataCollector.last_results; `inserter` (InsertDB)
+    supplies last_insert_failures, and is None when no insertion was attempted.
+    `insert_error` is the exception raised by the insertion step, if any.
+
+    # NOTE: Never raises. This is bookkeeping for a report and must not be
+    # able to stop or fail an ingestion.
+    """
+    try:
+        ts = datetime.now().isoformat(timespec='seconds')
+
+        insert_failures = {}
+        if insert_error is not None:
+            error_text = (str(insert_error).strip().splitlines()
+                          or [type(insert_error).__name__])[0][:300]
+        elif inserter is not None:
+            for failure in inserter.last_insert_failures:
+                insert_failures[os.path.abspath(str(failure['file']))] = \
+                    failure['reason']
+
+        groups = {}
+        for result in collector.last_results:
+            instrument = result.get('instrument') or 'unknown'
+            night = night_from_path(result['file'])
+            groups.setdefault((instrument, night), []).append(result)
+
+        out_dir = get_log_dir() / 'ingest_issues'
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        for (instrument, night), results in groups.items():
+            common = {'ts': ts, 'mode': mode, 'instrument': instrument,
+                      'night': night}
+            valid = [r for r in results if r['valid']]
+            rejected = [r for r in results if not r['valid']]
+
+            failed = []
+            for r in valid:
+                if insert_error is not None:
+                    failed.append((r['file'], f"Insertion exception: {error_text}"))
+                elif os.path.abspath(str(r['file'])) in insert_failures:
+                    failed.append((r['file'], insert_failures[
+                        os.path.abspath(str(r['file']))]))
+
+            inserted = (len(valid) - len(failed)
+                        if inserter is not None and insert_error is None else 0)
+
+            records = [dict(common, type='batch', db_schema=db_schema,
+                            collected=len(results), valid=len(valid),
+                            rejected=len(rejected), inserted=inserted,
+                            insert_failed=len(failed))]
+
+            aggregates = {}
+            for r in results:
+                for issue in r['issues']:
+                    template, key, value = normalise_issue(
+                        issue['message'], r['file'])
+                    agg = aggregates.setdefault(
+                        (issue['level'], template, key),
+                        {'count': 0, 'files': [], 'values': []})
+                    agg['count'] += 1
+                    if (r['file'] not in agg['files']
+                            and len(agg['files']) < _ISSUE_SAMPLE_LIMIT):
+                        agg['files'].append(r['file'])
+                    if (value is not None and value[:200] not in agg['values']
+                            and len(agg['values']) < _ISSUE_SAMPLE_LIMIT):
+                        agg['values'].append(value[:200])
+            for (level, template, key), agg in aggregates.items():
+                records.append(dict(common, type='aggregate', level=level,
+                                    template=template, key=key, **agg))
+
+            for r in rejected:
+                records.append(dict(common, type='rejected', file=r['file'],
+                                    messages=r['issues']))
+            for file, reason in failed:
+                records.append(dict(common, type='insert_failed', file=file,
+                                    reason=reason))
+
+            safe_instrument = re.sub(r'[^A-Za-z0-9_.-]', '_', instrument)
+            with open(out_dir / f'{safe_instrument}_{night}.jsonl', 'a',
+                      encoding='utf-8') as f:
+                for record in records:
+                    f.write(json.dumps(record, ensure_ascii=False,
+                                       default=str) + '\n')
+    except Exception as e:
+        manager.logger.error(f"Could not record ingest issues: {e}")
 
 
 class ObservationManager:
@@ -345,19 +462,31 @@ def main():
             if p_df.empty:
                 observation_manager.logger.warning(
                     "No valid data collected from test images. Exiting.")
+                record_ingest_issues(
+                    observation_manager, 'test', db_schema, data_collector)
                 observation_manager.write_failed_files(
                     args.test_images, "Data collection returned empty dataframe")
                 exit(0)
 
-            db_inserter = InsertDB(
-                config=observation_manager.config,
-                args=args,
-                logger=observation_manager.logger
-            )
+            try:
+                db_inserter = InsertDB(
+                    config=observation_manager.config,
+                    args=args,
+                    logger=observation_manager.logger
+                )
 
-            inserted, error_count = db_inserter.insert_batch(
-                p_df, i_df, db_schema=db_schema
-            )
+                inserted, error_count = db_inserter.insert_batch(
+                    p_df, i_df, db_schema=db_schema
+                )
+            except Exception as insert_exc:
+                record_ingest_issues(
+                    observation_manager, 'test', db_schema, data_collector,
+                    insert_error=insert_exc)
+                raise
+
+            record_ingest_issues(
+                observation_manager, 'test', db_schema, data_collector,
+                db_inserter)
 
             if inserted:
                 observation_manager.logger.info(
@@ -445,6 +574,8 @@ def main():
             if p_df.empty:
                 observation_manager.logger.warning(
                     "No valid data collected from this batch. Skipping insertion.")
+                record_ingest_issues(
+                    observation_manager, 'service', db_schema, data_collector)
                 observation_manager.write_failed_files(
                     new_images, "No valid metadata extracted")
                 continue
@@ -459,6 +590,9 @@ def main():
                 inserted, error_count = db_inserter.insert_batch(
                     p_df, i_df, db_schema=db_schema
                 )
+                record_ingest_issues(
+                    observation_manager, 'service', db_schema, data_collector,
+                    db_inserter)
 
                 if inserted:
                     observation_manager.logger.info(
@@ -476,6 +610,9 @@ def main():
             except Exception as e:
                 observation_manager.logger.error(
                     f"Critical error during database insertion: {e}")
+                record_ingest_issues(
+                    observation_manager, 'service', db_schema, data_collector,
+                    insert_error=e)
                 observation_manager.write_failed_files(
                     new_images, f"Insertion exception: {e}")
                 continue

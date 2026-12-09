@@ -11,6 +11,7 @@ import argparse
 import logging
 import datetime
 import json
+import re
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 
@@ -55,6 +56,192 @@ def parse_args():
         '--debug', action='store_true',
         help="Run in test mode with limited files for quick testing.")
     return parser.parse_args()
+
+
+class _IssueRecorder:
+    """
+    Logger proxy that forwards every call to the wrapped logger unchanged and
+    additionally records the WARNING/ERROR/CRITICAL messages it is asked to
+    emit, as {'level', 'message'} dicts in ``self.issues``.
+
+    # NOTE: The validation messages carry no filename or instrument, and
+    # process_file() runs inside ProcessPoolExecutor workers, so the only way
+    # to attribute a message to its file is to capture it in-process and ship
+    # it back inside the worker's (picklable) return value. The proxy itself
+    # never crosses the process boundary, only the list of plain dicts does.
+    """
+
+    _RECORDED_LEVELS = {
+        'warning': 'WARNING',
+        'warn': 'WARNING',
+        'error': 'ERROR',
+        'exception': 'ERROR',
+        'critical': 'CRITICAL',
+        'fatal': 'CRITICAL',
+    }
+
+    def __init__(self, logger):
+        self._logger = logger
+        self.issues = []
+
+    def __getattr__(self, name):
+        # Only called for attributes not found on the proxy itself, i.e.
+        # everything except `_logger` and `issues`.
+        if name.startswith('__'):
+            raise AttributeError(name)
+        attr = getattr(self._logger, name)
+        level = self._RECORDED_LEVELS.get(name)
+        if level is None or not callable(attr):
+            return attr
+
+        def _forward(msg, *args, **kwargs):
+            try:
+                text = str(msg) % args if args else str(msg)
+            except (TypeError, ValueError):
+                text = str(msg)
+            self.issues.append({'level': level, 'message': text})
+            # NOTE: +1 stack level so the log record names the real caller
+            # (e.g. _validate_value) instead of this forwarding function.
+            kwargs['stacklevel'] = kwargs.get('stacklevel', 1) + 1
+            return attr(msg, *args, **kwargs)
+
+        return _forward
+
+
+_NIGHT_FOLDER_RE = re.compile(r'^\d{8}$')
+
+
+def _locate_night_folder(path, root):
+    """
+    Where `path` sits relative to the raw-data `root`.
+
+    Returns None when the file is not under `root`, else (folder, is_night):
+    the nearest parent component named exactly eight digits and True, or,
+    when there is none, the name of the immediate parent directory ('.' for a
+    file directly in `root`) and False. Both paths are realpath-normalised;
+    only the directory of `path` is resolved, so a symlinked file is judged
+    by where it sits, not by where it points.
+    """
+    folder_dir = os.path.realpath(os.path.dirname(os.path.abspath(path)))
+    rel = os.path.relpath(folder_dir, os.path.realpath(root))
+    if rel == '..' or rel.startswith('..' + os.sep) or os.path.isabs(rel):
+        return None
+    parts = [p for p in rel.split(os.sep) if p and p != '.']
+    for part in reversed(parts):
+        if _NIGHT_FOLDER_RE.match(part):
+            return part, True
+    return (parts[-1] if parts else '.'), False
+
+
+def check_night_folder(path, root, date_obs, today):
+    """
+    Is the night folder of the raw file `path` (under `root`) correctly named?
+
+    Returns (ok, reason); `reason` is '' when ok. A file that is not under
+    `root` is always ok. Otherwise the file is MISNAMED when:
+      (a) no parent component is named YYYYMMDD ('not a YYYYMMDD folder');
+      (b) that name is not a valid calendar date;
+      (c) its date is after `today` (a datetime.date, local);
+      (d) `date_obs` (the header's DATE-OBS, any string whose first ten
+          characters are YYYY-MM-DD, or None) parses and its date is neither
+          the folder date N nor N+1 (UTC-3: an evening observation on local
+          night N has DATE-OBS N or N+1). An absent or unparseable DATE-OBS
+          skips (d).
+    """
+    located = _locate_night_folder(path, root)
+    if located is None:
+        return True, ''
+    folder, is_night = located
+    if not is_night:
+        return False, 'not a YYYYMMDD folder'
+    try:
+        folder_date = datetime.datetime.strptime(folder, '%Y%m%d').date()
+    except ValueError:
+        return False, f"'{folder}' is not a valid calendar date"
+    if folder_date > today:
+        return False, f'date {folder_date} is in the future'
+    if date_obs not in (None, ''):
+        try:
+            obs_date = datetime.datetime.strptime(
+                str(date_obs).strip()[:10], '%Y-%m-%d').date()
+        except ValueError:
+            return True, ''
+        if obs_date not in (folder_date,
+                            folder_date + datetime.timedelta(days=1)):
+            return False, (f'DATE-OBS {obs_date} does not match folder date '
+                           f'{folder_date}')
+    return True, ''
+
+
+def resolve_night_folder_roots(config):
+    """
+    {instrument (lower case): resolved raw_data_directory} of the instruments
+    whose config entry has "enforce_night_folder": true. The directory is
+    expandvars'd, joined to data_root and realpath-normalised; an instrument
+    whose directory still holds an unresolved variable is skipped (with a
+    warning), which leaves it unenforced.
+    """
+    roots = {}
+    data_root = (config or {}).get('data_root', '')
+    for name, inst in ((config or {}).get('instruments') or {}).items():
+        if not inst.get('enforce_night_folder'):
+            continue
+        raw_dir = os.path.expandvars(inst.get('raw_data_directory', ''))
+        if not raw_dir or '$' in raw_dir:
+            logger.warning(
+                f"Night-folder check skipped for '{name}': "
+                f"raw_data_directory '{raw_dir}' is not resolved.")
+            continue
+        roots[name.lower()] = os.path.realpath(os.path.join(data_root, raw_dir))
+    return roots
+
+
+_KEY_PREFIX_RE = re.compile(r"Key '([^']*)'")
+_HAS_VALUE_RE = re.compile(r"\bhas value '(.*?)' which")
+_HAS_COORD_RE = re.compile(r"\bhas (RA|DEC) '(.*?)' which")
+
+
+def normalise_issue(message, file=None):
+    """
+    Reduce a validation message to (template, key, value) so that messages
+    that differ only in the header key, the offending value or the file path
+    aggregate together.
+
+    The header key (the leading "Key '<key>'"), the quoted offending value
+    ("has value '<value>' which ...", and the RA/DEC variant) and the file
+    path are replaced by {key}, {value} and {file}. key/value are None when
+    the message has no such part. Constants of the data model (allowed
+    ranges, default values) stay in the template on purpose: they tell
+    different violations of the same key apart.
+
+    # NOTE: only the QUOTED value is replaced, never a bare substring: a
+    # value such as 'T' or '0' would otherwise also hit unrelated text.
+    """
+    template = message
+    key = None
+    value = None
+
+    m = _KEY_PREFIX_RE.match(template)
+    if m:
+        key = m.group(1)
+        template = "Key '{key}'" + template[m.end():]
+
+    m = _HAS_VALUE_RE.search(template)
+    if m:
+        value = m.group(1)
+        template = template.replace(f"'{value}'", "'{value}'")
+    else:
+        m = _HAS_COORD_RE.search(template)
+        if m:
+            key = key or m.group(1)
+            value = m.group(2)
+            template = template.replace(f"'{value}'", "'{value}'")
+
+    if file:
+        for path in {str(file), os.path.abspath(str(file))}:
+            template = template.replace(path, '{file}')
+
+    return template, key, value
 
 
 # NOTE: Shared datatype-coercion machinery used by both get_allowed_values()
@@ -309,6 +496,13 @@ class DataCollector:
             verbose=verbose)
         self.error_log_file = str(get_log_dir() / 'failed_fits.log')
 
+        # NOTE: Per-file outcome of the last collect_data() call, kept as an
+        # attribute so collect_data()'s (primary_df, instrument_df) return
+        # contract stays unchanged. One dict per input file:
+        # {'file', 'instrument', 'valid', 'issues'}, 'issues' being the
+        # WARNING/ERROR/CRITICAL messages captured while processing it.
+        self.last_results = []
+
         # 1. Define where models should live relative to this script
         self.root_dir = os.path.dirname(
             os.path.dirname(os.path.abspath(__file__)))
@@ -401,11 +595,24 @@ class DataCollector:
             file,
             primary_model=None,
             instrument_models_cache=None,
-            logger=logging.getLogger(__name__)
+            logger=logging.getLogger(__name__),
+            night_folder_roots=None
     ):
         """
         Process a single FITS file: extract header, validate, and return data.
+
+        `night_folder_roots` ({instrument: raw root}, see
+        resolve_night_folder_roots()) enables the night-folder rule for the
+        instruments listed: a file under its root in a misnamed night folder
+        is rejected (see check_night_folder()).
+
+        Every returned dict carries 'issues': the WARNING/ERROR/CRITICAL
+        messages emitted while processing this file, as {'level', 'message'}
+        dicts (see _IssueRecorder).
         """
+
+        recorder = _IssueRecorder(logger)
+        logger = recorder
 
         logger.debug(f"Processing file: {file}")
         raw_full_filename = os.path.abspath(file)
@@ -418,7 +625,8 @@ class DataCollector:
             return {
                 'error': True,
                 'file': file,
-                'instrument_name': None
+                'instrument_name': None,
+                'issues': recorder.issues
             }
 
         if not primary_model:
@@ -434,8 +642,26 @@ class DataCollector:
             return {
                 'error': True,
                 'file': file,
-                'instrument_name': None
+                'instrument_name': None,
+                'issues': recorder.issues
             }
+
+        night_root = (night_folder_roots or {}).get(instrument)
+        if night_root:
+            ok, reason = check_night_folder(
+                file, night_root, header.get('DATE-OBS'),
+                datetime.date.today())
+            if not ok:
+                folder = _locate_night_folder(file, night_root)[0]
+                logger.critical(
+                    f"File '{file}' is in a misnamed night folder "
+                    f"'{folder}' ({reason}); not ingested.")
+                return {
+                    'error': True,
+                    'file': file,
+                    'instrument_name': instrument,
+                    'issues': recorder.issues
+                }
 
         if instrument not in instrument_models_cache:
             # Try to load the instrument model if it's not already cached
@@ -449,7 +675,8 @@ class DataCollector:
                 return {
                     'error': True,
                     'file': file,
-                    'instrument_name': instrument
+                    'instrument_name': instrument,
+                    'issues': recorder.issues
                 }
         else:
             instrument_model = instrument_models_cache.get(instrument, None)
@@ -485,7 +712,8 @@ class DataCollector:
                 'primary': primary_data,
                 'instrument': instrument_data,
                 'instrument_name': instrument,
-                'file': file
+                'file': file,
+                'issues': recorder.issues
             }
         else:  # NOTE:
             logger.error(
@@ -493,19 +721,22 @@ class DataCollector:
             return {
                 'error': True,
                 'file': file,
-                'instrument_name': instrument if 'instrument' in locals() else None
+                'instrument_name': instrument if 'instrument' in locals() else None,
+                'issues': recorder.issues
             }
 
     def collect_data(self):
         """Collect and validate FITS header data for database insertion."""
         new_fits_files = self.fits_files
+        self.last_results = []
         if not new_fits_files:
             return pd.DataFrame(), pd.DataFrame()  # Return empty DataFrames if no new files
 
         worker = partial(self.process_file,
                          primary_model=self.primary_model,
                          instrument_models_cache=self.instrument_models_cache,
-                         logger=self.logger)
+                         logger=self.logger,
+                         night_folder_roots=resolve_night_folder_roots(self.config))
 
         if self.debug or len(new_fits_files) < self.nprocs or self.nprocs <= 1:
             self.logger.warning(
@@ -523,6 +754,16 @@ class DataCollector:
                     f"({e}). Falling back to single-file (sequential) processing."
                 )
                 data = [worker(file) for file in new_fits_files]
+
+        self.last_results = [
+            {
+                'file': d['file'],
+                'instrument': d.get('instrument_name'),
+                'valid': not d.get('error'),
+                'issues': d.get('issues', []),
+            }
+            for d in data if d
+        ]
 
         # NOTE: Save the filenames that failed validation for later review
         valid_data = [d for d in data if d and not d.get('error')]
