@@ -28,7 +28,7 @@ UTDATE,n,primary,,2026-02-19,String,TRUE,,UTC date at start of observation (YYYY
 EXPTIME,n,primary,,60,Float,TRUE,,Exposure time (s)
 RA,y,primary,,21.955217,string,TRUE,,Pointing (deg) (J2000.0)
 DEC,y,primary,,-1.8821,string,TRUE,,Pointing (deg) (J2000.0)
-EQUINOX,n,primary,,2000,string,FALSE,,Standard FK5 epoch
+EQUINOX,n,primary,,2000,string,TRUE,,Standard FK5 epoch
 TELFOCUS,n,primary,,0,integer,TRUE,"range:0,inf",Telescope focus position (arbitrary units)
 TCSHA,n,primary,,00:00:00,string,TRUE,,TCS hour angle: HH:MM:SS
 TCSDATE,n,primary,,,string,TRUE,,TCS local date (isot)

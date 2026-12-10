@@ -251,6 +251,10 @@ def sync_schema(engine, db_schema):
       before bb8ed55 but holds a YYYY-MM-DD date, and create_all never alters
       an existing column. The -99 placeholder becomes NULL rather than the
       text '-99.0'. Skipped if the column is already varchar.
+    - drop NOT NULL from "EQUINOX". It became nullable in the model on
+      2026-12-09: a legacy frame taken without telescope pointing data has
+      blank RA/DEC/EPOCH, so it has no equinox, and the NOT NULL column
+      rejected the whole file. Idempotent.
     """
     alter_statements = [
         f'ALTER TABLE {db_schema}.primary_table ADD COLUMN IF NOT EXISTS ra_deg  double precision;',
@@ -262,6 +266,7 @@ def sync_schema(engine, db_schema):
         f'ALTER TABLE {db_schema}.primary_table ALTER COLUMN "UTDATE" TYPE varchar '
         f'USING CASE WHEN "UTDATE" = -99 THEN NULL ELSE "UTDATE"::text END; '
         f'END IF; END $$;',
+        f'ALTER TABLE {db_schema}.primary_table ALTER COLUMN "EQUINOX" DROP NOT NULL;',
     ]
     index_statements = [
         f'CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_primary_table_ra_deg  ON {db_schema}.primary_table (ra_deg);',
@@ -282,7 +287,7 @@ def sync_schema(engine, db_schema):
             print(f"Executing: {statement}")
             conn.execute(text(statement))
 
-    print("Schema sync complete: ra_deg/dec_deg columns and indexes are present, UTDATE is varchar.")
+    print("Schema sync complete: ra_deg/dec_deg columns and indexes are present, UTDATE is varchar, EQUINOX is nullable.")
 
 
 def backfill_coords(engine, db_schema, batch_size=5000):
