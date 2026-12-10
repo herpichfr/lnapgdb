@@ -1,5 +1,5 @@
 [Unit]
-Description=Daily lnapgdb SPARC4 ingestion report, after the 10:00-16:00 ingestion window
+Description=Daily lnapgdb ingestion report digest, after the 09:00-16:00 ingestion window
 
 [Timer]
 OnCalendar=*-*-* 16:30:00

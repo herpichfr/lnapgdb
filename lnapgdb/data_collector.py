@@ -196,6 +196,17 @@ def resolve_night_folder_roots(config):
     return roots
 
 
+def resolve_legacy_instruments(config):
+    """
+    Set of lower-cased names of the instruments whose config entry has a
+    truthy "legacy". Their header keywords outside the data model are
+    ignored silently (see DataCollector.validate_data(track_unknown_keys)).
+    """
+    return {name.lower()
+            for name, inst in ((config or {}).get('instruments') or {}).items()
+            if inst.get('legacy')}
+
+
 _KEY_PREFIX_RE = re.compile(r"Key '([^']*)'")
 _HAS_VALUE_RE = re.compile(r"\bhas value '(.*?)' which")
 _HAS_COORD_RE = re.compile(r"\bhas (RA|DEC) '(.*?)' which")
@@ -397,9 +408,10 @@ def _validate_value(key, value, model, logger):
     except (ValueError, TypeError) as e:
         # NOTE: OBSLAT/OBSLONG may be recorded as sexagesimal strings that
         # the direct numeric cast can't parse at all. Try that reading
-        # before giving up, and keep the ORIGINAL header value if it's
-        # within range -- primary_data stores what the header said, not
-        # the parsed decimal-degree value.
+        # before giving up, and store the parsed decimal-degree value if
+        # it's within range: the column is double precision (the model's
+        # datatype is float), so the original string could never be
+        # inserted.
         if key in ("OBSLAT", "OBSLONG") and minmax:
             # NOTE: angle_to_degrees(), not dms_to_decimal(), so the model's
             # own allowed_values bounds decide the range (e.g. OBSLONG's
@@ -407,12 +419,11 @@ def _validate_value(key, value, model, logger):
             # clamp silently nulling a valid longitude east/west of +/-90.
             angle_value = angle_to_degrees(value)
             if angle_value is not None and allowed_values[0] <= angle_value <= allowed_values[1]:
-                logger.debug(
-                    f"Key '{key}' has sexagesimal value '{value}' which "
-                    f"converts to {angle_value}, within the allowed range: "
-                    f"{allowed_values[0]} - {allowed_values[1]}."
-                )
-                return True, value
+                logger.warning(
+                    f"Key '{key}' has sexagesimal value '{value}' (the "
+                    f"model expects decimal degrees); storing it as "
+                    f"{angle_value}.")
+                return True, angle_value
         logger.error(
             f"Key '{key}' has value '{value}' which cannot be converted to "
             f"the required datatype '{datatype.__name__}'. Error: {e}"
@@ -430,12 +441,11 @@ def _validate_value(key, value, model, logger):
             # a DDMMSS-style value with no separators).
             angle_value = angle_to_degrees(value)
             if angle_value is not None and allowed_values[0] <= angle_value <= allowed_values[1]:
-                logger.debug(
-                    f"Key '{key}' has sexagesimal value '{value}' which "
-                    f"converts to {angle_value}, within the allowed range: "
-                    f"{allowed_values[0]} - {allowed_values[1]}."
-                )
-                return True, value
+                logger.warning(
+                    f"Key '{key}' has sexagesimal value '{value}' (the "
+                    f"model expects decimal degrees); storing it as "
+                    f"{angle_value}.")
+                return True, angle_value
         if not in_range:
             logger.error(
                 f"Key '{key}' has value '{coerced}' which is not within "
@@ -480,9 +490,13 @@ class DataCollector:
                  logfile=None,
                  config=None,
                 failed_files_log=None,
-                 debug=False
+                 debug=False,
+                 instrument=None
                  ):
         self.fits_files = fits_files
+        # NOTE: the single instrument this run ingests (lower case), or None
+        # to accept every instrument (no per-run restriction).
+        self.instrument = instrument.lower() if instrument else None
         self.db_schema = db_schema
         self.nprocs = nprocs
         self.debug = debug
@@ -596,7 +610,9 @@ class DataCollector:
             primary_model=None,
             instrument_models_cache=None,
             logger=logging.getLogger(__name__),
-            night_folder_roots=None
+            night_folder_roots=None,
+            expected_instrument=None,
+            legacy_instruments=None
     ):
         """
         Process a single FITS file: extract header, validate, and return data.
@@ -605,6 +621,19 @@ class DataCollector:
         resolve_night_folder_roots()) enables the night-folder rule for the
         instruments listed: a file under its root in a misnamed night folder
         is rejected (see check_night_folder()).
+
+        `expected_instrument` (lower case), when set, restricts the run to
+        that single instrument: a file whose INSTRUME header resolves to
+        another instrument is rejected, before any other check, and the
+        rejection is attributed to `expected_instrument`. A file with no
+        INSTRUME is rejected as before, also attributed to
+        `expected_instrument`. When None, every instrument is accepted.
+
+        `legacy_instruments` (set of lower-case names, see
+        resolve_legacy_instruments()) lists the instruments for which only
+        data-model keywords are tracked: a header key outside the model is
+        ignored without a WARNING, so it never reaches the issue log. For any
+        other instrument it is logged as a WARNING.
 
         Every returned dict carries 'issues': the WARNING/ERROR/CRITICAL
         messages emitted while processing this file, as {'level', 'message'}
@@ -642,7 +671,19 @@ class DataCollector:
             return {
                 'error': True,
                 'file': file,
-                'instrument_name': None,
+                'instrument_name': expected_instrument,
+                'issues': recorder.issues
+            }
+
+        if expected_instrument and instrument != expected_instrument:
+            logger.error(
+                f"File '{file}' has INSTRUME '{header.get('INSTRUME')}' but "
+                f"this run ingests only '{expected_instrument}'; not "
+                f"ingested.")
+            return {
+                'error': True,
+                'file': file,
+                'instrument_name': expected_instrument,
                 'issues': recorder.issues
             }
 
@@ -682,7 +723,8 @@ class DataCollector:
             instrument_model = instrument_models_cache.get(instrument, None)
 
         is_valid, primary_data, instrument_data = DataCollector.validate_data(
-            header, primary_model, instrument_model, logger)
+            header, primary_model, instrument_model, logger,
+            track_unknown_keys=instrument not in (legacy_instruments or ()))
 
         # NOTE: Add out-of-model raw_path to the primary data. This needs to
         # happen here to garantee that the path is associated with the correct file
@@ -736,7 +778,10 @@ class DataCollector:
                          primary_model=self.primary_model,
                          instrument_models_cache=self.instrument_models_cache,
                          logger=self.logger,
-                         night_folder_roots=resolve_night_folder_roots(self.config))
+                         night_folder_roots=resolve_night_folder_roots(self.config),
+                         expected_instrument=self.instrument,
+                         legacy_instruments=resolve_legacy_instruments(
+                             self.config))
 
         if self.debug or len(new_fits_files) < self.nprocs or self.nprocs <= 1:
             self.logger.warning(
@@ -850,9 +895,16 @@ class DataCollector:
             header_data,
             primary_model,
             instrument_model,
-            logger=logging.getLogger(__name__)
+            logger=logging.getLogger(__name__),
+            track_unknown_keys=True
     ):
-        """Validate header data against primary and instrument models."""
+        """
+        Validate header data against primary and instrument models.
+
+        A header key defined in neither model is ignored; it is logged at
+        WARNING, or at DEBUG when `track_unknown_keys` is False (legacy
+        instruments).
+        """
         primary_data = {}
         instrument_data = {}
 
@@ -870,10 +922,14 @@ class DataCollector:
                     return False, primary_data, instrument_data
                 instrument_data[key] = result
             else:
-                logger.warning(
+                message = (
                     f"Key '{key}' is not defined in either the primary model or "
                     f"the instrument model and will be ignored."
                 )
+                if track_unknown_keys:
+                    logger.warning(message)
+                else:
+                    logger.debug(message)
 
         # NOTE: Apply model-declared defaults for columns that never showed
         # up in the header at all (as opposed to showing up with a value

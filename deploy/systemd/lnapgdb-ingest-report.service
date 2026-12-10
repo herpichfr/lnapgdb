@@ -1,11 +1,11 @@
 [Unit]
-Description=lnapgdb daily SPARC4 ingestion report (build and e-mail)
+Description=lnapgdb daily ingestion report digest (build and e-mail)
 Wants=network-online.target
 After=network-online.target
 
 [Service]
 Type=oneshot
 WorkingDirectory=%h/Dropbox/lnapgdb
-# env.sh exports the raw-data mount points ($SPARC4_PATH, ...) that
-# config/config.json refers to.
-ExecStart=/bin/bash -c '. credentials/env.sh && exec %h/py313/bin/python -m lnapgdb.ingest_report --instrument sparc4 --send'
+# env.sh exports the raw-data mount points ($SPARC4_PATH, $BC060_PATH, ...)
+# that config/config.json refers to.
+ExecStart=/bin/bash -c '. credentials/env.sh && exec %h/py313/bin/python -m lnapgdb.ingest_report --send'

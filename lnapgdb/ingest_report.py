@@ -1,20 +1,34 @@
 #!/usr/bin/env python3
 """
-Daily ingestion-analysis report for one instrument and one night.
+Daily ingestion-analysis digest: one report per night for all instruments.
 
-Cross-checks three sources for the night: the raw files on disk, the rows in
-the database (SELECT only) and the issue log written by observation_manager
-(<log dir>/ingest_issues/<instrument>_<night>.jsonl), and renders the result
-as a plain-text and an HTML report. The report is always saved under
-<log dir>/ingest_reports/; with --send it is also e-mailed (multipart
-text+HTML, SMTP over STARTTLS, settings in credentials/smtp.json).
+For every instrument of config 'reporting.instruments' (or those named with
+--instrument) it cross-checks three sources for the night: the raw files on
+disk, the rows in the database (SELECT only) and the issue log written by
+observation_manager (<log dir>/ingest_issues/<instrument>_<night>.jsonl), and
+renders a plain-text and an HTML report of the instrument. The instruments are
+then summarised in ONE digest (status table, the detail of the instruments
+that need attention, a line for each of the others). Per-instrument reports
+and digest are always saved under <log dir>/ingest_reports/; with --send the
+digest is also e-mailed (multipart text+HTML, SMTP over STARTTLS, settings in
+credentials/smtp.json), with the full HTML report of every instrument that has
+data (and its CSV, when present) attached. An instrument whose report cannot
+be built shows as ERROR in the digest and never prevents the others.
 
-    python -m lnapgdb.ingest_report [--night YYYYMMDD] [--instrument sparc4]
+    python -m lnapgdb.ingest_report [--night YYYYMMDD] [--instrument sparc4 cam1]
                                     [--db_schema dev] [--send] [--to ADDR ...]
 
+NOTE: an instrument with "legacy": true in its config entry only has its
+data-model keywords tracked; header keywords outside the model are never
+reported and never make it ATTENTION.
+
+Status of an instrument: OK, ATTENTION, NO DATA (nothing on disk, no issue log
+and nothing flagged for the night) or ERROR (report could not be built).
+
 Exit status: 0 on success, 1 when sending the e-mail failed, 2 on a usage or
-configuration problem (including a missing or incomplete credentials/smtp.json
-with --send; the report files are saved before that is checked).
+configuration problem or when every instrument failed (including a missing or
+incomplete credentials/smtp.json with --send; the report files are saved
+before that is checked).
 """
 
 import os
@@ -29,6 +43,7 @@ import smtplib
 import logging
 import argparse
 import time
+import traceback
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
@@ -82,22 +97,25 @@ class SendError(ReportError):
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         prog='python -m lnapgdb.ingest_report',
-        description='Build (and optionally e-mail) the ingestion report of '
-                    'one instrument for one night.')
+        description='Build the ingestion report of each reported instrument '
+                    'for one night and (optionally) e-mail one digest of '
+                    'them all.')
     parser.add_argument('--night', default=None,
                         help='Night to report, YYYYMMDD (default: yesterday, '
                              'local time).')
-    parser.add_argument('--instrument', default='sparc4',
-                        help='Instrument to report (default: sparc4). Must be '
-                             "listed in config 'reporting.instruments'.")
+    parser.add_argument('--instrument', nargs='+', default=None,
+                        help='Instrument(s) to report (default: every '
+                             "instrument in config 'reporting.instruments'). "
+                             'Each must be listed there. The e-mail is always '
+                             'the digest of the instruments reported.')
     parser.add_argument('--db_schema', default=None,
                         help="Database schema (default: config's db_schema).")
     parser.add_argument('--config', default='config.json',
                         help='Config file name inside config/ (default: '
                              'config.json).')
     parser.add_argument('--send', action='store_true',
-                        help='E-mail the report using credentials/smtp.json. '
-                             'Without it the report is only built and saved.')
+                        help='E-mail the digest using credentials/smtp.json. '
+                             'Without it the reports are only built and saved.')
     parser.add_argument('--to', nargs='+', default=None,
                         help='Recipient address(es), overriding "to" in '
                              'credentials/smtp.json (for testing).')
@@ -540,6 +558,9 @@ def build_report(config, root_dir, night, instrument, schema, now):
                   reporting.get('ccb_pending_keywords', {}).get(instrument, [])}
 
     display = instrument.upper()
+    legacy = any(bool(data.get('legacy'))
+                 for name, data in config.get('instruments', {}).items()
+                 if name.lower() == instrument)
     for name, data in config.get('instruments', {}).items():
         if name.lower() == instrument:
             display = data.get('name', display)
@@ -692,10 +713,16 @@ def build_report(config, root_dir, night, instrument, schema, now):
 
     unknown = by_kind.get('unknown_key', [])
 
+    # NOTE: legacy instrument ("legacy": true in its config entry): keys outside
+    # the model are never reported, so those of old issue logs are dropped and
+    # the header scan (which only looks for them) is skipped.
+    if legacy:
+        unknown = []
+
     # NOTE: without any issue log for the night the keys outside the model
     # come from a scan of the primary headers of the night's files instead.
     scan = None
-    if not activity['found'] and disk_files:
+    if not legacy and not activity['found'] and disk_files:
         started = time.monotonic()
         scan = scan_headers(sorted(disk_files))
         scan['seconds'] = time.monotonic() - started
@@ -707,10 +734,10 @@ def build_report(config, root_dir, night, instrument, schema, now):
 
     # ---- status / subject -----------------------------------------------
     attention = []
+    n_misnamed_files = sum(len(m['files']) for m in misnamed)
     if problems:
         attention.append('problems')
     if misnamed:
-        n_misnamed_files = sum(len(m['files']) for m in misnamed)
         attention.append(
             f"{len(misnamed)} misnamed night folder"
             f"{'' if len(misnamed) == 1 else 's'} ({n_misnamed_files} files)")
@@ -727,7 +754,15 @@ def build_report(config, root_dir, night, instrument, schema, now):
         attention.append(f"{len(unclassified)} unclassified keyword(s)")
     if duplicates:
         attention.append(f"{duplicates} duplicate DB rows")
-    status = 'ATTENTION' if attention else 'OK'
+    # NOTE: NO DATA = the instrument did not observe that night: nothing on
+    # disk and no issue log. Anything flagged (misnamed folders, problems,
+    # a rejection logged under 'unknown') stays ATTENTION.
+    if attention:
+        status = 'ATTENTION'
+    elif n_disk == 0 and not activity['found']:
+        status = 'NO DATA'
+    else:
+        status = 'OK'
 
     if db_set is None:
         subject_tail = f"database query failed ({n_disk} files on disk)"
@@ -944,6 +979,14 @@ def build_report(config, root_dir, night, instrument, schema, now):
         headers=['keyword', 'files', 'sample file'],
         rows=rows, empty='None.' if scanned else NO_LOG))
 
+    # NOTE: legacy instrument: the two keyword sections above (empty by
+    # construction) give way to a single explanatory one.
+    if legacy:
+        del sections[-2:]
+        sections.append(section('Keywords outside the model', lines=[
+            'Legacy instrument: only data-model keywords are tracked; header '
+            'keywords outside the model are ignored and not reported.']))
+
     # anomalies
     rows = [[a['kind'], a['channel'] or '.', a['folder'], a['files'], a['note']]
             for a in disk['anomalies']]
@@ -970,6 +1013,149 @@ def build_report(config, root_dir, night, instrument, schema, now):
     return {'subject': subject, 'status': status, 'sections': sections,
             'csv_rows': csv_rows, 'night': night, 'instrument': instrument,
             'display': display, 'schema': schema,
+            'generated': now.strftime('%Y-%m-%d %H:%M:%S'),
+            'summary': {
+                'n_disk': n_disk,
+                'n_in_db': n_in_db if db_set is not None else None,
+                'n_missing': len(missing), 'n_failed': n_failed,
+                'n_moved': len(moved), 'n_misnamed_files': n_misnamed_files,
+                'n_unclassified': len(unclassified), 'n_ccb': len(ccb),
+                'attention': list(attention), 'has_log': activity['found']}}
+
+
+# --------------------------------------------------------------------------
+# Digest
+# --------------------------------------------------------------------------
+
+def _display_name(config, instrument):
+    display = instrument.upper()
+    for name, data in config.get('instruments', {}).items():
+        if name.lower() == instrument:
+            display = data.get('name', display)
+    return display
+
+
+def _report_stem(report):
+    return (f"{_safe_name(report['instrument'])}_{report['night']}_"
+            f"{_safe_name(report['schema'])}")
+
+
+def has_attachment(report):
+    """Whether the digest carries the full report of this instrument."""
+    return report['status'] != 'NO DATA'
+
+
+def _digest_short(display, report):
+    """Subject fragment of an ATTENTION / ERROR instrument."""
+    if report is None:
+        return f"{display} error"
+    s = report['summary']
+    in_db = '?' if s['n_in_db'] is None else s['n_in_db']
+    return (f"{display} {in_db}/{s['n_disk']}"
+            + (f" ({s['n_failed']} failed)" if s['n_failed'] else ''))
+
+
+def build_digest(reports, errors, night, schema, now, config):
+    """
+    One digest of the per-instrument `reports` (build_report results) and of
+    `errors` ({instrument: message} of the instruments whose report could not
+    be built). Same shape as a report, so render_text / render_html apply.
+
+    # NOTE: instruments are listed in the order of config
+    # 'reporting.instruments'; any other is appended after them.
+    """
+    by_inst = {r['instrument']: r for r in reports}
+    known = list(by_inst) + [i for i in errors if i not in by_inst]
+    configured = [str(i).lower() for i in
+                  config.get('reporting', {}).get('instruments', [])]
+    order = ([i for i in configured if i in known]
+             + [i for i in known if i not in configured])
+
+    entries = []
+    for inst in order:
+        report = by_inst.get(inst)
+        entries.append({
+            'report': report,
+            'display': (report['display'] if report
+                        else _display_name(config, inst)),
+            'status': report['status'] if report else 'ERROR',
+            'message': errors.get(inst, '')})
+    flagged = [e for e in entries if e['status'] in ('ATTENTION', 'ERROR')]
+    quiet = [e for e in entries if e['status'] in ('OK', 'NO DATA')]
+    n = len(entries)
+
+    # ---- sections -------------------------------------------------------
+    rows = []
+    for e in entries:
+        if e['report'] is None:
+            rows.append([e['display'], 'ERROR', '-', '-', '-', '-', '-',
+                         _short(e['message'])])
+            continue
+        s = e['report']['summary']
+        rows.append([e['display'], e['status'], s['n_disk'],
+                     '?' if s['n_in_db'] is None else s['n_in_db'],
+                     s['n_missing'], s['n_failed'], s['n_unclassified'],
+                     _short('; '.join(s['attention']))])
+    sections = [section('Status by instrument',
+                        headers=['instrument', 'status', 'on disk', 'ingested',
+                                 'missing', 'failed', 'unclassified keys',
+                                 'notes'],
+                        rows=rows)]
+
+    for e in flagged:
+        if e['report'] is None:
+            sections.append(section(f"{e['display']} · Report could not be built",
+                                    lines=[e['message']]))
+            continue
+        for sec in e['report']['sections']:
+            if not sec['lines'] and not sec['rows']:
+                continue
+            sections.append(dict(sec, title=f"{e['display']} · {sec['title']}"))
+
+    lines = []
+    for e in quiet:
+        if e['status'] == 'OK':
+            s = e['report']['summary']
+            lines.append(f"{e['display']}: OK — {s['n_in_db']}/{s['n_disk']} "
+                         "files ingested.")
+        else:
+            lines.append(f"{e['display']}: no data for this night.")
+    if lines:
+        sections.append(section('Instruments without issues', lines=lines))
+
+    lines = []
+    for e in entries:
+        report = e['report']
+        if report is None or not has_attachment(report):
+            continue
+        stem = _report_stem(report)
+        names = [f"{stem}.html"]
+        if report['csv_rows']:
+            names.append(f"{stem}_not_in_db.csv")
+        lines.append(f"{e['display']}: {', '.join(names)}")
+    if lines:
+        sections.append(section('Attachments', lines=lines))
+
+    # ---- status / subject -------------------------------------------------
+    head = f"[lnapgdb][{schema}] {night}"
+    if flagged:
+        status = 'ATTENTION'
+        subject = (f"{head} ATTENTION {len(flagged)}/{n}: "
+                   + ', '.join(_digest_short(e['display'], e['report'])
+                               for e in flagged))
+    elif all(e['status'] == 'NO DATA' for e in entries):
+        status = 'NO DATA'
+        subject = f"{head} NO DATA: no instrument observed"
+    else:
+        status = 'OK'
+        ok = [e['report']['summary'] for e in entries if e['status'] == 'OK']
+        subject = (f"{head} OK: {len(ok)} of {n} instrument(s) with data, "
+                   f"{sum(s['n_in_db'] for s in ok)}/"
+                   f"{sum(s['n_disk'] for s in ok)} ingested")
+
+    return {'subject': subject, 'status': status, 'sections': sections,
+            'csv_rows': [], 'night': night, 'instrument': 'digest',
+            'display': 'Digest', 'schema': schema,
             'generated': now.strftime('%Y-%m-%d %H:%M:%S')}
 
 
@@ -1001,7 +1187,8 @@ def render_text(report):
 
 
 def render_html(report):
-    colour = '#1a7f37' if report['status'] == 'OK' else '#cf222e'
+    colour = {'OK': '#1a7f37', 'NO DATA': '#57606a'}.get(report['status'],
+                                                           '#cf222e')
     e = html.escape
     parts = [
         '<!DOCTYPE html><html><head><meta charset="utf-8">',
@@ -1049,13 +1236,24 @@ def save_report(report):
     """Write the .txt, .html (and .csv when files are missing or moved); return paths."""
     out_dir = get_log_dir() / 'ingest_reports'
     out_dir.mkdir(parents=True, exist_ok=True)
-    stem = f"{_safe_name(report['instrument'])}_{report['night']}_{_safe_name(report['schema'])}"
+    stem = _report_stem(report)
     paths = {'txt': out_dir / f'{stem}.txt', 'html': out_dir / f'{stem}.html'}
     paths['txt'].write_text(render_text(report), encoding='utf-8')
     paths['html'].write_text(render_html(report), encoding='utf-8')
     if report['csv_rows']:
         paths['csv'] = out_dir / f'{stem}_not_in_db.csv'
         paths['csv'].write_text(render_csv(report), encoding='utf-8')
+    return paths
+
+
+def save_digest(digest):
+    """Write the digest .txt and .html; return their paths."""
+    out_dir = get_log_dir() / 'ingest_reports'
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stem = f"digest_{digest['night']}_{_safe_name(digest['schema'])}"
+    paths = {'txt': out_dir / f'{stem}.txt', 'html': out_dir / f'{stem}.html'}
+    paths['txt'].write_text(render_text(digest), encoding='utf-8')
+    paths['html'].write_text(render_html(digest), encoding='utf-8')
     return paths
 
 
@@ -1102,22 +1300,31 @@ def load_smtp_config(root_dir, to_override):
             'from': data['from'], 'to': to}
 
 
-def build_message(report, paths, smtp_conf):
-    """multipart/alternative (text + HTML) message, CSV attached if any."""
+ATTACHMENT_TYPES = {'.html': ('text', 'html'), '.csv': ('text', 'csv')}
+
+
+def build_digest_message(digest, digest_paths, attachments, smtp_conf):
+    """
+    multipart/alternative (text + HTML) message of the digest, with each path
+    of `attachments` attached under its own file name.
+    """
     msg = EmailMessage()
-    msg['Subject'] = report['subject']
+    msg['Subject'] = digest['subject']
     msg['From'] = smtp_conf['from']
     msg['To'] = ', '.join(smtp_conf['to'])
-    msg.set_content(paths['txt'].read_text(encoding='utf-8'))
-    msg.add_alternative(paths['html'].read_text(encoding='utf-8'), subtype='html')
-    if 'csv' in paths:
-        msg.add_attachment(paths['csv'].read_bytes(), maintype='text',
-                           subtype='csv', filename=paths['csv'].name)
+    msg.set_content(digest_paths['txt'].read_text(encoding='utf-8'))
+    msg.add_alternative(digest_paths['html'].read_text(encoding='utf-8'),
+                        subtype='html')
+    for path in attachments:
+        path = Path(path)
+        maintype, subtype = ATTACHMENT_TYPES.get(
+            path.suffix.lower(), ('application', 'octet-stream'))
+        msg.add_attachment(path.read_bytes(), maintype=maintype,
+                           subtype=subtype, filename=path.name)
     return msg
 
 
-def send_report(report, paths, smtp_conf):
-    msg = build_message(report, paths, smtp_conf)
+def send_message(msg, smtp_conf):
     try:
         with smtplib.SMTP(smtp_conf['host'], smtp_conf['port'], timeout=60) as smtp:
             smtp.ehlo()
@@ -1149,19 +1356,67 @@ def main(argv=None):
         config = load_config(root_dir, args.config)
         schema = args.db_schema or config.get('db_schema') or 'public'
 
-        report = build_report(config, root_dir, night, args.instrument.lower(),
-                              schema, datetime.now())
-        paths = save_report(report)
+        allowed = [str(i).lower() for i in
+                   config.get('reporting', {}).get('instruments', [])]
+        if not allowed:
+            raise ReportError("config 'reporting.instruments' is empty")
+        if args.instrument is None:
+            instruments = allowed
+        else:
+            instruments = []
+            for name in (i.lower() for i in args.instrument):
+                if name not in allowed:
+                    raise ReportError(
+                        f"instrument '{name}' is not enabled for reporting "
+                        f"(config 'reporting.instruments' = {allowed})")
+                if name not in instruments:
+                    instruments.append(name)
 
-        print(report['subject'])
-        for kind, path in paths.items():
-            print(f"saved {kind}: {path}")
+        # NOTE: one instrument failing (any exception) must never prevent
+        # the digest: it is recorded in `errors` and shows as ERROR.
+        now = datetime.now()
+        reports = []
+        errors = {}
+        saved = {}
+        for inst in instruments:
+            try:
+                report = build_report(config, root_dir, night, inst, schema, now)
+                saved[inst] = save_report(report)
+                reports.append(report)
+            except ReportError as e:
+                errors[inst] = str(e)
+            except Exception as e:
+                first_line = (str(e).strip().splitlines() or [''])[0]
+                errors[inst] = f"{type(e).__name__}: {first_line}"
+                traceback.print_exc()
+
+        digest = build_digest(reports, errors, night, schema, now, config)
+        digest_paths = save_digest(digest)
+
+        print(digest['subject'])
+        for inst, paths in saved.items():
+            for kind, path in paths.items():
+                print(f"saved {inst} {kind}: {path}")
+        for kind, path in digest_paths.items():
+            print(f"saved digest {kind}: {path}")
+        for inst, message in errors.items():
+            print(f"lnapgdb.ingest_report: {inst}: {_short(message, 300)}",
+                  file=sys.stderr)
 
         if args.send:
             smtp_conf = load_smtp_config(root_dir, args.to)
-            send_report(report, paths, smtp_conf)
+            attachments = []
+            for report in reports:
+                if has_attachment(report):
+                    paths = saved[report['instrument']]
+                    attachments.append(paths['html'])
+                    if 'csv' in paths:
+                        attachments.append(paths['csv'])
+            msg = build_digest_message(digest, digest_paths, attachments,
+                                       smtp_conf)
+            send_message(msg, smtp_conf)
             print(f"sent to: {', '.join(smtp_conf['to'])}")
-        return 0
+        return 2 if errors and not reports else 0
     except SendError as e:
         print(f"lnapgdb.ingest_report: {e}", file=sys.stderr)
         return 1
