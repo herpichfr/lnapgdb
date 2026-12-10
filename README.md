@@ -206,8 +206,8 @@ short however many instruments are reported, e.g.
 `[lnapgdb][dev] 20261207 OK: 2 of 2 instrument(s) with data, 2131/2131 ingested`
 or `[lnapgdb][dev] 20261207 ATTENTION 1/2: SPARC4 1060/1067 (2 failed)`. An
 instrument is `OK`, `ATTENTION` when a file is missing, rejected or failed to
-insert, or a keyword appears that is neither in the model nor listed as
-pending, `NO DATA` when it did not observe (no file on disk and no issue log
+insert, or a keyword appears that is neither in the model nor on the
+instrument's `ignored_keywords` list, `NO DATA` when it did not observe (no file on disk and no issue log
 for the night; the whole digest is `NO DATA` when every instrument is), or
 `ERROR` when its report could not be built (this never prevents the others
 from being reported). A misnamed night folder (see below) whose files are dated on the
@@ -216,12 +216,19 @@ it gets its own section, with how many of its files are in the database
 anyway, and turns the status to `ATTENTION`; misnamed folders of other nights
 are listed under the folder anomalies. A file already in the database but under a
 different `raw_path` (folder renamed or moved after ingestion) is found by its
-`FILENAME`, counted as ingested, listed in its own section and turns the status
-to `ATTENTION` until the stored `raw_path` is updated.
+file name among the stored `raw_path`s (the `FILENAME` card is not unique: the
+legacy data repeat it, e.g. `X.fits` and `X.001.fits`; the identity of an
+ingested file is its unique `raw_path`), counted as ingested, listed in its own
+section and turns the status to `ATTENTION` until the stored `raw_path` is
+updated. Of several rows with the same file name only one whose stored path no
+longer exists on disk is taken, each at most once.
 
-`reporting.ccb_pending_keywords` in `config/config.json` lists, per instrument,
-the header keywords added without DXU CCB approval: they stay out of the model
-and are reported in their own section. When the night has no issue log, the
+The `ignored_keywords` list of an instrument in `config/config.json` (SPARC4:
+`WPPOSSEQ`, `SDKVRSN`, `HWSYNC`, `TFOCSTAT`, engineering keywords) leaves the
+listed header keywords out of the check entirely, until further notice: outside
+the model they are ignored at ingestion (DEBUG, never a WARNING, so they never
+reach the issue log) and are neither reported nor make the instrument
+`ATTENTION`. When the night has no issue log, the
 header keywords outside the model are taken from a scan of the primary headers
 of the night's files (marked as such in the report), and the sections that only
 the issue log can fill say "Not available: no issue log for this night".

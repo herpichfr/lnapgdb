@@ -1,7 +1,7 @@
 [
     {
         "colname": "SIMPLE",
-        "mandatory": "y",
+        "mandatory": "n",
         "nullable": false,
         "default_value": "T",
         "datatype": "boolean",
@@ -9,13 +9,13 @@
     },
     {
         "colname": "BSCALE",
-        "mandatory": "y",
+        "mandatory": "n",
         "datatype": "integer",
         "description": "Linear factor in scaling equation"
     },
     {
         "colname": "BZERO",
-        "mandatory": "y",
+        "mandatory": "n",
         "datatype": "float",
         "description": "value = fits-value*BSCALE+BZERO"
     },
@@ -27,7 +27,7 @@
     },
     {
         "colname": "BITPIX",
-        "mandatory": "y",
+        "mandatory": "n",
         "datatype": "integer",
         "description": "# bits storing pix values"
     },
@@ -54,7 +54,7 @@
     },
     {
         "colname": "EXTEND",
-        "mandatory": "y",
+        "mandatory": "n",
         "default_value": "T",
         "datatype": "boolean",
         "description": "Extensions may be present"
@@ -244,7 +244,7 @@
     },
     {
         "colname": "WEIGHT",
-        "mandatory": "p",
+        "mandatory": "n",
         "datatype": "float",
         "description": "This is the median over all pixels of the weight map"
     },
@@ -256,7 +256,7 @@
     },
     {
         "colname": "DATE",
-        "mandatory": "y",
+        "mandatory": "n",
         "datatype": "string",
         "description": "Date the file was written"
     },
@@ -344,7 +344,6 @@
     {
         "colname": "COMMENT",
         "mandatory": "n",
-        "default_value": "Any comment",
         "datatype": "string"
     },
     {

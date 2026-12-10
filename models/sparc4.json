@@ -16,7 +16,6 @@
         "colname": "INSTROT",
         "mandatory": "n",
         "datatype": "float",
-        "allowed_values": "range:0,360",
         "description": "Instrument rotator angle in degrees"
     },
     {
@@ -168,28 +167,24 @@
         "colname": "INITLIN",
         "mandatory": "n",
         "datatype": "integer",
-        "allowed_values": "range:1,1024",
         "description": "Initial line (pix)"
     },
     {
         "colname": "INITCOL",
         "mandatory": "n",
         "datatype": "integer",
-        "allowed_values": "range:1,1024",
         "description": "Initial column (pix)"
     },
     {
         "colname": "FINALLIN",
         "mandatory": "n",
         "datatype": "integer",
-        "allowed_values": "range:1,1024",
         "description": "Final line (pix)"
     },
     {
         "colname": "FINALCOL",
         "mandatory": "n",
         "datatype": "integer",
-        "allowed_values": "range:1,1024",
         "description": "Final column (pix)"
     },
     {
@@ -269,7 +264,6 @@
         "colname": "GMIR",
         "mandatory": "n",
         "datatype": "float",
-        "allowed_values": "range:0,360",
         "description": "Rotation angle of the guiding mirror (deg)"
     },
     {
@@ -413,14 +407,12 @@
         "colname": "WPPOS",
         "mandatory": "n",
         "datatype": "integer",
-        "allowed_values": "range:0,16",
         "description": "Waveplate idx position from 1 to 16, 0 if none"
     },
     {
         "colname": "WPANG",
         "mandatory": "n",
         "datatype": "float",
-        "allowed_values": "range:0,360",
         "description": "Waveplate position angle (deg)"
     },
     {
@@ -434,7 +426,6 @@
         "colname": "CALWANG",
         "mandatory": "n",
         "datatype": "float",
-        "allowed_values": "range:0,360",
         "description": "Calibration wheel position angle (deg)"
     },
     {
@@ -448,7 +439,6 @@
         "colname": "ANALANG",
         "mandatory": "n",
         "datatype": "float",
-        "allowed_values": "range:0,360",
         "description": "Analyzer position angle (deg)"
     },
     {

@@ -207,6 +207,20 @@ def resolve_legacy_instruments(config):
             if inst.get('legacy')}
 
 
+def resolve_ignored_keywords(config):
+    """
+    {instrument (lower case): set of upper-cased header keywords} from the
+    "ignored_keywords" list of each instrument's config entry. A header key on
+    the list that is also outside the data model is left out of the check
+    entirely: it is ignored silently (see
+    DataCollector.validate_data(ignored_keys)), so it never reaches the issue
+    log nor the report. Instruments without such a list are absent.
+    """
+    return {name.lower(): {str(k).upper() for k in inst['ignored_keywords']}
+            for name, inst in ((config or {}).get('instruments') or {}).items()
+            if inst.get('ignored_keywords')}
+
+
 _KEY_PREFIX_RE = re.compile(r"Key '([^']*)'")
 _HAS_VALUE_RE = re.compile(r"\bhas value '(.*?)' which")
 _HAS_COORD_RE = re.compile(r"\bhas (RA|DEC) '(.*?)' which")
@@ -322,6 +336,11 @@ def _is_absent(value):
     if isinstance(value, str) and not value.strip():
         return True
     return False
+
+
+def _is_mandatory(col_model):
+    """True when the column's model entry declares mandatory 'y'."""
+    return str(col_model.get('mandatory') or '').strip().lower() == 'y'
 
 
 def _default_for(key, col_model, logger):
@@ -572,6 +591,7 @@ class DataCollector:
                     colname = col['colname']
                     instrument_model_dict[colname] = {
                         'datatype': col.get('datatype', None),
+                        'mandatory': col.get('mandatory', 'n'),
                         'nullable': col.get('nullable', True),
                         'allowed_values': col.get('allowed_values', None),
                         'default_value': col.get('default_value', None),
@@ -612,7 +632,8 @@ class DataCollector:
             logger=logging.getLogger(__name__),
             night_folder_roots=None,
             expected_instrument=None,
-            legacy_instruments=None
+            legacy_instruments=None,
+            ignored_keywords=None
     ):
         """
         Process a single FITS file: extract header, validate, and return data.
@@ -634,6 +655,11 @@ class DataCollector:
         data-model keywords are tracked: a header key outside the model is
         ignored without a WARNING, so it never reaches the issue log. For any
         other instrument it is logged as a WARNING.
+
+        `ignored_keywords` ({instrument: set of upper-case names}, see
+        resolve_ignored_keywords()) lists, per instrument, header keys that
+        are left out of the check: outside the model they are ignored at
+        DEBUG, whatever the instrument's legacy flag.
 
         Every returned dict carries 'issues': the WARNING/ERROR/CRITICAL
         messages emitted while processing this file, as {'level', 'message'}
@@ -724,7 +750,8 @@ class DataCollector:
 
         is_valid, primary_data, instrument_data = DataCollector.validate_data(
             header, primary_model, instrument_model, logger,
-            track_unknown_keys=instrument not in (legacy_instruments or ()))
+            track_unknown_keys=instrument not in (legacy_instruments or ()),
+            ignored_keys=(ignored_keywords or {}).get(instrument, ()))
 
         # NOTE: Add out-of-model raw_path to the primary data. This needs to
         # happen here to garantee that the path is associated with the correct file
@@ -781,6 +808,8 @@ class DataCollector:
                          night_folder_roots=resolve_night_folder_roots(self.config),
                          expected_instrument=self.instrument,
                          legacy_instruments=resolve_legacy_instruments(
+                             self.config),
+                         ignored_keywords=resolve_ignored_keywords(
                              self.config))
 
         if self.debug or len(new_fits_files) < self.nprocs or self.nprocs <= 1:
@@ -896,17 +925,39 @@ class DataCollector:
             primary_model,
             instrument_model,
             logger=logging.getLogger(__name__),
-            track_unknown_keys=True
+            track_unknown_keys=True,
+            ignored_keys=()
     ):
         """
         Validate header data against primary and instrument models.
 
+        A column whose model entry has mandatory 'y' must have its card in
+        the header (a blank value counts as present and then follows the
+        blank/null/default policy). A missing one is logged at CRITICAL and
+        fails the file, whatever its nullable or default_value.
+
         A header key defined in neither model is ignored; it is logged at
         WARNING, or at DEBUG when `track_unknown_keys` is False (legacy
-        instruments).
+        instruments) or when its upper-cased name is in `ignored_keys`
+        (keywords deliberately left out of the check).
         """
         primary_data = {}
         instrument_data = {}
+
+        present = set(header_data.keys())
+        missing_mandatory = [
+            (key, 'primary') for key, col_model in primary_model.items()
+            if _is_mandatory(col_model) and key not in present
+        ] + [
+            (key, 'instrument') for key, col_model in instrument_model.items()
+            if _is_mandatory(col_model) and key not in present
+        ]
+        for key, model_name in missing_mandatory:
+            logger.critical(
+                f"Key '{key}' is mandatory in the {model_name} model but is "
+                f"missing from the header.")
+        if missing_mandatory:
+            return False, primary_data, instrument_data
 
         for key, value in header_data.items():
             if key in primary_model:
@@ -926,7 +977,7 @@ class DataCollector:
                     f"Key '{key}' is not defined in either the primary model or "
                     f"the instrument model and will be ignored."
                 )
-                if track_unknown_keys:
+                if track_unknown_keys and key.upper() not in ignored_keys:
                     logger.warning(message)
                 else:
                     logger.debug(message)

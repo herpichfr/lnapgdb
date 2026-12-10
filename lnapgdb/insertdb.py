@@ -233,7 +233,10 @@ class InsertDB:
             # NOTE: drop the all-null columns of other instruments (union of
             # columns in instrument_df); they do not exist in this row's table.
             i_row = instrument_df.iloc[[i]].dropna(axis=1, how='all').copy()
-            filename = p_row["FILENAME"].iloc[0]
+            # NOTE: the identity of a file is its raw_path (unique); FILENAME
+            # is not unique and is only the label when raw_path is absent.
+            file_id = (p_row["raw_path"].iloc[0] if "raw_path" in p_row.columns
+                       else p_row["FILENAME"].iloc[0])
             instrument = None
 
             try:
@@ -278,15 +281,19 @@ class InsertDB:
 
             except Exception as e:
                 self.logger.error(
-                    f"Failed to ingest file '{filename}'. Reason: {e}"
+                    f"Failed to ingest file '{file_id}'. Reason: {e}"
                 )
-                failed_files.append(filename)
+                failed_files.append(file_id)
                 # NOTE: first line of the exception only: SQLAlchemy appends
                 # the whole SQL statement and bound parameters after it.
                 reason = (str(e).strip().splitlines() or [type(e).__name__])[0]
+                # NOTE: a repeated raw_path violates the unique constraint
+                # that makes it the identity of a file: say so plainly.
+                if 'primary_table_raw_path_key' in str(e):
+                    reason = ('already in the database '
+                              '(duplicate raw_path): ' + reason)
                 self.last_insert_failures.append({
-                    'file': (p_row["raw_path"].iloc[0]
-                             if "raw_path" in p_row.columns else filename),
+                    'file': file_id,
                     'instrument': instrument,
                     'reason': reason[:300],
                 })

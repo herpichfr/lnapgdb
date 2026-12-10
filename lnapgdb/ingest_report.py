@@ -389,8 +389,14 @@ def query_db_paths(config, schema, instrument, root, folder_names):
 
 def query_db_by_filename(config, schema, instrument, filenames):
     """
-    {FILENAME: raw_path} of the rows of `instrument` whose FILENAME is one of
-    `filenames` (basenames), wherever their raw_path points. Read-only.
+    {file name: [raw_path, ...]} of the rows of `instrument` whose raw_path
+    ends in one of the file names `filenames` (basenames), wherever that path
+    points; the paths of a name are normalised, distinct and sorted. Read-only.
+
+    # NOTE: matched on the basename of raw_path, not on the FILENAME card:
+    # FILENAME is not unique (legacy data repeats it, X.fits and X.001.fits
+    # both carry 'X.fits'), so it does not identify a file; raw_path does.
+    # The same file name can also sit under several paths, hence the lists.
     """
     if not _SCHEMA_RE.match(schema):
         raise ReportError(f"invalid database schema name '{schema}'")
@@ -398,8 +404,9 @@ def query_db_by_filename(config, schema, instrument, filenames):
         return {}
 
     query = text(
-        f'SELECT "FILENAME", raw_path FROM {schema}.primary_table '
-        'WHERE lower("INSTRUME") = :inst AND "FILENAME" = ANY(:names)')
+        f'SELECT raw_path FROM {schema}.primary_table '
+        "WHERE lower(\"INSTRUME\") = :inst "
+        "AND substring(raw_path from '[^/]+$') = ANY(:names)")
 
     db = InsertDB(config=config,
                   args=SimpleNamespace(db_schema=schema),
@@ -408,7 +415,37 @@ def query_db_by_filename(config, schema, instrument, filenames):
         conn.execute(text("SET TRANSACTION READ ONLY"))
         rows = conn.execute(query, {'inst': instrument.lower(),
                                     'names': list(filenames)}).fetchall()
-    return {r[0]: os.path.normpath(r[1]) for r in rows if r[0] and r[1]}
+    by_name = {}
+    for r in rows:
+        if r[0]:
+            by_name.setdefault(os.path.basename(r[0]), set()).add(
+                os.path.normpath(r[0]))
+    return {name: sorted(paths) for name, paths in by_name.items()}
+
+
+def match_moved(unmatched, by_name):
+    """
+    {path on disk: stale raw_path in the database} for the files of
+    `unmatched` (on disk, raw_path not in the database) that were evidently
+    ingested under another path (folder renamed or moved), given
+    `by_name` = query_db_by_filename().
+
+    The same file name can have several rows, so a candidate counts only if
+    its stored path no longer exists on disk and no other file already claimed
+    it; of several candidates the first in path order is taken, and the files
+    are matched in path order, so the outcome is deterministic. A file with no
+    such candidate is not moved: it is missing.
+    """
+    moved = {}
+    claimed = set()
+    for path in sorted(unmatched):
+        for candidate in by_name.get(os.path.basename(path), ()):
+            if candidate in claimed or os.path.exists(candidate):
+                continue
+            moved[path] = candidate
+            claimed.add(candidate)
+            break
+    return moved
 
 
 # --------------------------------------------------------------------------
@@ -554,8 +591,11 @@ def build_report(config, root_dir, night, instrument, schema, now):
         raise ReportError(
             f"instrument '{instrument}' is not enabled for reporting "
             f"(config 'reporting.instruments' = {allowed})")
-    pending_kw = {k.upper() for k in
-                  reporting.get('ccb_pending_keywords', {}).get(instrument, [])}
+    ignored_kw = {
+        str(k).upper()
+        for name, data in config.get('instruments', {}).items()
+        if name.lower() == instrument
+        for k in data.get('ignored_keywords') or []}
 
     display = instrument.upper()
     legacy = any(bool(data.get('legacy'))
@@ -610,7 +650,8 @@ def build_report(config, root_dir, night, instrument, schema, now):
 
     # NOTE: a folder renamed or moved after ingestion leaves its rows with the
     # old raw_path. Files on disk that are not among the night's raw_paths are
-    # looked up by basename (FILENAME is unique): a hit means the file is
+    # looked up by file name among the raw_paths of the database (file names
+    # repeat across folders, see match_moved()): a hit means the file is
     # already ingested, only its stored path is stale.
     moved = {}
     if db_set is not None:
@@ -620,8 +661,7 @@ def build_report(config, root_dir, night, instrument, schema, now):
                 by_name = query_db_by_filename(
                     config, schema, instrument,
                     sorted({os.path.basename(p) for p in unmatched}))
-                moved = {p: by_name[os.path.basename(p)] for p in unmatched
-                         if os.path.basename(p) in by_name}
+                moved = match_moved(unmatched, by_name)
             except ReportError:
                 raise
             except Exception as e:
@@ -729,8 +769,11 @@ def build_report(config, root_dir, night, instrument, schema, now):
         unknown = [(None, None, key, {'count': v['count'],
                                       'files': [v['sample']], 'values': []})
                    for key, v in scan['keys'].items()]
-    ccb = [u for u in unknown if (u[2] or '').upper() in pending_kw]
-    unclassified = [u for u in unknown if (u[2] or '').upper() not in pending_kw]
+    # NOTE: keywords on the instrument's "ignored_keywords" list are left out
+    # of the check entirely, also when an old issue log or the header scan
+    # still has them.
+    unclassified = [u for u in unknown
+                    if (u[2] or '').upper() not in ignored_kw]
 
     # ---- status / subject -----------------------------------------------
     attention = []
@@ -946,11 +989,7 @@ def build_report(config, root_dir, night, instrument, schema, now):
                             rows=rows,
                             empty='None.' if activity['found'] else NO_LOG))
 
-    # CCB pending
-    seen = {(u[2] or '').upper() for u in ccb}
-    lines = ["Keywords present in the headers that were added without DXU CCB "
-             "approval; they stay out of the model and are ignored."]
-    absent = sorted(pending_kw - seen)
+    # unclassified
     scan_lines = []
     if scan is not None:
         scan_lines = [
@@ -959,30 +998,20 @@ def build_report(config, root_dir, night, instrument, schema, now):
             + (f", {scan['skipped']} without a usable INSTRUME"
                if scan['skipped'] else '') + '.']
     scanned = activity['found'] or scan is not None
-    if absent and scanned:
-        lines.append(f"Not seen this night: {', '.join(absent)}.")
-    lines += scan_lines
-    rows = [[u[2], u[3]['count'], rel(u[3]['files'][0]) if u[3]['files'] else '']
-            for u in sorted(ccb, key=lambda u: -u[3]['count'])]
-    sections.append(section('Keywords pending DXU CCB approval', lines=lines,
-                            headers=['keyword', 'files', 'sample file'],
-                            rows=rows,
-                            empty='None seen.' if scanned else NO_LOG))
-
-    # unclassified
     rows = [[u[2], u[3]['count'], rel(u[3]['files'][0]) if u[3]['files'] else '']
             for u in sorted(unclassified, key=lambda u: -u[3]['count'])]
     sections.append(section(
         'Unknown keywords not in the model (unclassified)',
-        lines=(['Keywords absent from the model and not on the CCB-pending '
-                'list: they need a decision.'] if rows else []) + scan_lines,
+        lines=(["Keywords absent from the model and not on the instrument's "
+                "ignored_keywords list: they need a decision."]
+               if rows else []) + scan_lines,
         headers=['keyword', 'files', 'sample file'],
         rows=rows, empty='None.' if scanned else NO_LOG))
 
-    # NOTE: legacy instrument: the two keyword sections above (empty by
-    # construction) give way to a single explanatory one.
+    # NOTE: legacy instrument: the keyword section above (empty by
+    # construction) gives way to a single explanatory one.
     if legacy:
-        del sections[-2:]
+        del sections[-1:]
         sections.append(section('Keywords outside the model', lines=[
             'Legacy instrument: only data-model keywords are tracked; header '
             'keywords outside the model are ignored and not reported.']))
@@ -1019,7 +1048,7 @@ def build_report(config, root_dir, night, instrument, schema, now):
                 'n_in_db': n_in_db if db_set is not None else None,
                 'n_missing': len(missing), 'n_failed': n_failed,
                 'n_moved': len(moved), 'n_misnamed_files': n_misnamed_files,
-                'n_unclassified': len(unclassified), 'n_ccb': len(ccb),
+                'n_unclassified': len(unclassified),
                 'attention': list(attention), 'has_log': activity['found']}}
 
 

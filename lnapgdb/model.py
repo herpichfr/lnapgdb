@@ -68,17 +68,20 @@ def build_models(db_schema):
 
         # NOTE: Add columns that needs special handling here
 
-        # NOTE: Define FILENAME column with a unique constraint
+        # NOTE: Define FILENAME column. It is NOT unique: legacy data
+        # legitimately repeats the card (X.fits and X.001.fits both carry
+        # FILENAME 'X.fits'); the identity of an ingested file is its raw_path.
         # This definition is also included in the datamodel for documentation
         # purposes, but added here to ensure it is always present in the table.
-        filename = Column('FILENAME', String, nullable=False, unique=True,
+        filename = Column('FILENAME', String, nullable=False,
                           info={'description': 'Original filename'})
         # Add column instrume for polymorphic identity
         instrume = Column('INSTRUME', String, nullable=False,
                           info={'description': 'Instrument used'})
 
         # NOTE: Out-of-model columns
-        raw_path = Column(String, nullable=False,
+        # NOTE: raw_path is unique: it is the identity of an ingested file.
+        raw_path = Column(String, nullable=False, unique=True,
                           info={'description': 'Path to raw file'})
         date_insert = Column(DateTime(timezone=True),
                              server_default=func.now(),
@@ -218,11 +221,13 @@ def add_columns_from_json(table_class):
         # it needs to be defined in the JSON files either way. However, if it
         # is defined in the JSON file, it will be ignored and not added as a
         # column to the table. Same happens with FILENAME, which is defined
-        # with a unique constraint in the PrimaryTable, but is also included in
-        # the JSON files for documentation purposes.
+        # in the PrimaryTable, but is also included in the JSON files for
+        # documentation purposes.
         if colname.upper() in ['INSTRUME', 'FILENAME']:
             continue
 
+        # NOTE: 'mandatory' has no DDL effect (nullable decides NOT NULL); it
+        # is enforced at validation, see data_collector.validate_data.
         # Map SQLAlchemy type
         type_class = map_type_to_sqlalchemy(col['datatype'])
         new_column = Column(
@@ -240,6 +245,104 @@ def add_columns_from_json(table_class):
         table_class.__table__.append_column(new_column)
 
 
+def _quote_ident(name):
+    """Double-quote a SQL identifier read back from the catalogs."""
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _single_column_unique(conn, db_schema, column):
+    """
+    ([constraint names], [index names]) of the UNIQUE constraints and of the
+    stand-alone unique indexes of primary_table that cover exactly the one
+    column `column`, looked up in the pg catalogs (nothing is assumed about
+    their names). The primary key, multi-column, partial and expression
+    indexes, and the index behind a constraint, are never returned.
+    """
+    params = {'schema': db_schema, 'col': column}
+    constraints = conn.execute(text(
+        'SELECT con.conname FROM pg_constraint con '
+        'JOIN pg_class rel ON rel.oid = con.conrelid '
+        'JOIN pg_namespace ns ON ns.oid = rel.relnamespace '
+        'JOIN pg_attribute att ON att.attrelid = rel.oid AND att.attname = :col '
+        "WHERE ns.nspname = :schema AND rel.relname = 'primary_table' "
+        "AND con.contype = 'u' AND con.conkey = ARRAY[att.attnum] "
+        'ORDER BY con.conname'), params).scalars().all()
+    indexes = conn.execute(text(
+        'SELECT idx.relname FROM pg_index i '
+        'JOIN pg_class tbl ON tbl.oid = i.indrelid '
+        'JOIN pg_namespace ns ON ns.oid = tbl.relnamespace '
+        'JOIN pg_class idx ON idx.oid = i.indexrelid '
+        'JOIN pg_attribute att ON att.attrelid = tbl.oid AND att.attname = :col '
+        "WHERE ns.nspname = :schema AND tbl.relname = 'primary_table' "
+        'AND i.indisunique AND NOT i.indisprimary AND i.indnatts = 1 '
+        'AND i.indkey[0] = att.attnum AND i.indpred IS NULL '
+        'AND i.indexprs IS NULL '
+        'AND NOT EXISTS (SELECT 1 FROM pg_constraint c '
+        'WHERE c.conindid = i.indexrelid) '
+        'ORDER BY idx.relname'), params).scalars().all()
+    return list(constraints), list(indexes)
+
+
+def _sync_file_identity(conn, db_schema):
+    """
+    Make raw_path, not FILENAME, the unique identity of an ingested file, on
+    the open transaction `conn`:
+
+    1. if raw_path has no unique constraint or unique index yet, check that
+       no raw_path value is repeated; if any is, raise RuntimeError (the
+       caller's transaction rolls the whole sync back, nothing is changed);
+    2. drop every unique constraint and then every stand-alone unique index
+       that covers "FILENAME" alone, whatever its name;
+    3. add the unique constraint primary_table_raw_path_key on raw_path, unless
+       raw_path already has a unique constraint or index.
+
+    Idempotent: a second run finds nothing to drop and nothing to add.
+    """
+    table = f'{db_schema}.primary_table'
+    raw_constraints, raw_indexes = _single_column_unique(
+        conn, db_schema, 'raw_path')
+    raw_is_unique = bool(raw_constraints or raw_indexes)
+
+    if not raw_is_unique:
+        repeated = conn.execute(text(
+            f'SELECT raw_path, count(*) AS n FROM {table} '
+            f'GROUP BY raw_path HAVING count(*) > 1 '
+            f'ORDER BY n DESC, raw_path LIMIT 10')).fetchall()
+        if repeated:
+            total = conn.execute(text(
+                f'SELECT count(*) FROM (SELECT 1 FROM {table} '
+                f'GROUP BY raw_path HAVING count(*) > 1) d')).scalar()
+            examples = '; '.join(f"{r[0]} (x{r[1]})" for r in repeated[:3])
+            raise RuntimeError(
+                f"Cannot make raw_path unique: {total} raw_path value(s) "
+                f"occur in more than one row of {table} (e.g. {examples}). "
+                f"Nothing was changed (the whole schema sync was rolled "
+                f"back). Delete or correct the duplicate rows, then re-run "
+                f"--sync-schema.")
+
+    constraints, _ = _single_column_unique(conn, db_schema, 'FILENAME')
+    for name in constraints:
+        statement = f'ALTER TABLE {table} DROP CONSTRAINT {_quote_ident(name)};'
+        print(f"Executing: {statement}")
+        conn.execute(text(statement))
+    # Re-read: dropping a constraint also drops the index behind it.
+    _, indexes = _single_column_unique(conn, db_schema, 'FILENAME')
+    for name in indexes:
+        statement = f'DROP INDEX {db_schema}.{_quote_ident(name)};'
+        print(f"Executing: {statement}")
+        conn.execute(text(statement))
+    if not (constraints or indexes):
+        print('"FILENAME" has no unique constraint or index: nothing to drop.')
+
+    if raw_is_unique:
+        print("raw_path is already unique: nothing to add.")
+    else:
+        statement = (f'ALTER TABLE {table} ADD CONSTRAINT '
+                     f'primary_table_raw_path_key UNIQUE (raw_path);')
+        print(f"Executing: {statement}")
+        conn.execute(text(statement))
+
+
 def sync_schema(engine, db_schema):
     """
     Idempotently bring an existing primary_table up to date with the models,
@@ -255,6 +358,13 @@ def sync_schema(engine, db_schema):
       2026-12-09: a legacy frame taken without telescope pointing data has
       blank RA/DEC/EPOCH, so it has no equinox, and the NOT NULL column
       rejected the whole file. Idempotent.
+    - make raw_path the unique identity of an ingested file instead of
+      "FILENAME": legacy data legitimately repeats FILENAME (X.fits and
+      X.001.fits both carry 'X.fits'), so whatever unique constraint or
+      unique index covers "FILENAME" alone is dropped (found in the pg
+      catalogs, not by name) and a unique constraint on raw_path is added if
+      raw_path has none. It refuses, with a RuntimeError that rolls the whole
+      sync back, when raw_path values are repeated. Idempotent.
     """
     alter_statements = [
         f'ALTER TABLE {db_schema}.primary_table ADD COLUMN IF NOT EXISTS ra_deg  double precision;',
@@ -277,6 +387,7 @@ def sync_schema(engine, db_schema):
         for statement in alter_statements:
             print(f"Executing: {statement}")
             conn.execute(text(statement))
+        _sync_file_identity(conn, db_schema)
 
     # NOTE: CREATE INDEX CONCURRENTLY cannot run inside a transaction block,
     # so it needs a connection with autocommit rather than the default
@@ -287,7 +398,8 @@ def sync_schema(engine, db_schema):
             print(f"Executing: {statement}")
             conn.execute(text(statement))
 
-    print("Schema sync complete: ra_deg/dec_deg columns and indexes are present, UTDATE is varchar, EQUINOX is nullable.")
+    print("Schema sync complete: ra_deg/dec_deg columns and indexes are present, UTDATE is varchar, EQUINOX is nullable, "
+          "FILENAME is not unique, raw_path is unique.")
 
 
 def backfill_coords(engine, db_schema, batch_size=5000):

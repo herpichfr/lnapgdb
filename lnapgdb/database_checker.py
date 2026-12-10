@@ -38,6 +38,10 @@ def missing_log_path(date):
     return get_log_dir() / f"missing_files_{date}.log"
 
 
+def _like_escape(value):
+    return value.replace('!', '!!').replace('%', '!%').replace('_', '!_')
+
+
 class DatabaseChecker:
     def __init__(self, directories=None, config=None, db=None, date=None,
                  extensions=None, schema="public"):
@@ -122,24 +126,34 @@ class DatabaseChecker:
 
     def get_registered_files(self):
         """
-        Fetch filenames already ingested for this date. FILENAME is unique
-        and always prefixed with the observation night (YYYYMMDD...), so a
-        trailing-wildcard LIKE can use the unique index Postgres already
-        maintains on that column instead of forcing a full table scan.
+        Fetch the raw_path of every file already ingested for this date: the
+        rows whose raw_path lies in a folder named exactly the date, under one
+        of the scanned directories ('<dir>/<date>/...' or
+        '<dir>/<channel>/<date>/...'). The identity of an ingested file is its
+        raw_path (unique); FILENAME is not unique and is not used. The paths
+        are returned normalised, to be compared with the normalised disk paths.
         """
-        query = text(f"""
-            SELECT "FILENAME"
-            FROM {self.schema}.primary_table
-            WHERE "FILENAME" LIKE :date_prefix
-        """)
+        if not self.directories:
+            return set()
 
-        date_prefix = f"{self.date}%"
+        date = _like_escape(self.date)
+        params = {}
+        clauses = []
+        for i, directory in enumerate(self.directories):
+            prefix = _like_escape(str(directory).rstrip('/'))
+            params[f'a{i}'] = f"{prefix}/%/{date}/%"
+            params[f'b{i}'] = f"{prefix}/{date}/%"
+            clauses.append(f"raw_path LIKE :a{i} ESCAPE '!' "
+                           f"OR raw_path LIKE :b{i} ESCAPE '!'")
+
+        query = text(
+            f"SELECT raw_path FROM {self.schema}.primary_table "
+            f"WHERE {' OR '.join(clauses)}")
 
         with self.db.engine.connect() as conn:
-            result = conn.execute(
-                query, {"date_prefix": date_prefix}).fetchall()
+            result = conn.execute(query, params).fetchall()
 
-        return {row[0] for row in result}
+        return {os.path.normpath(row[0]) for row in result if row[0]}
 
     def run(self):
         """
@@ -160,9 +174,11 @@ class DatabaseChecker:
 
         db_files = self.get_registered_files()
 
-        # Cross-reference by filename, since that's what's actually unique in the DB
+        # Cross-reference by raw_path, the identity of an ingested file in the
+        # DB (FILENAME is not unique)
         missing_files = [
-            file for file in files if os.path.basename(file) not in db_files]
+            file for file in files
+            if os.path.normpath(os.path.abspath(file)) not in db_files]
 
         print(f"Arquivos faltantes: {len(missing_files)}")
 

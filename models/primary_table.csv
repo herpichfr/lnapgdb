@@ -1,13 +1,13 @@
 KWS2026A,Mandatory,INSTRUME,Default,Example,Type,Nullable,Allowed_Values,Comment
-SIMPLE,y,primary,T,T,Boolean,FALSE,,Standard FITS (NOST-100-2.0)
-BSCALE,y,primary,,1,Integer,TRUE,,Linear factor in scaling equation
-BZERO,y,primary,,32768,Float,TRUE,,value = fits-value*BSCALE+BZERO
+SIMPLE,n,primary,T,T,Boolean,FALSE,,Standard FITS (NOST-100-2.0)
+BSCALE,n,primary,,1,Integer,TRUE,,Linear factor in scaling equation
+BZERO,n,primary,,32768,Float,TRUE,,value = fits-value*BSCALE+BZERO
 BUNIT,n,primary,,adu,String,TRUE,,Physical unit of array values
-BITPIX,y,primary,,16,Integer,TRUE,,# bits storing pix values
+BITPIX,n,primary,,16,Integer,TRUE,,# bits storing pix values
 NAXIS,y,primary,,2,Integer,FALSE,,# of axes in frame
 NAXIS1,y,primary,,2080,Integer,FALSE,,# of pixels/row
 NAXIS2,y,primary,,2048,Integer,FALSE,,# of rows (also # of scan lines)
-EXTEND,y,primary,T,T,Boolean,TRUE,,Extensions may be present
+EXTEND,n,primary,T,T,Boolean,TRUE,,Extensions may be present
 PROPID,y,primary,UNKNOWN,OP2025B-001,String,FALSE,,The identification code assigned to each observing run by the Science Committee
 PROPOSAL,n,primary,,SOAR,String,TRUE,,Through where the proposal was received
 OBSERVER,n,primary,,CHIMERA,String,TRUE,,Name of the observer
@@ -36,9 +36,9 @@ EXTTEMP,n,primary,,20,float,TRUE,"range:-60,60","Temperature (deg C), weather to
 AIRMASS,n,primary,,,float,TRUE,"range:1,inf",Airmass at start of observation
 PRESSURE,n,primary,,,float,TRUE,"range:0,inf","Barometric pressure (mb), weather tower"
 HUMIDITY,n,primary,,90,float,TRUE,"range:0,100","Relative humidity (%), weather tower"
-WEIGHT,p,primary,,0.8,Float,TRUE,,This is the median over all pixels of the weight map
+WEIGHT,n,primary,,0.8,Float,TRUE,,This is the median over all pixels of the weight map
 BLANK,n,primary,,0,Integer,TRUE,,Value used for NULL pixels
-DATE,y,primary,,2001-08-19T09:34:52.676,String,TRUE,,Date the file was written
+DATE,n,primary,,2001-08-19T09:34:52.676,String,TRUE,,Date the file was written
 DATAMAX,n,primary,,43212,Float,TRUE,,Maximal pixel value
 DATAMIN,n,primary,,323,Float,TRUE,,Minimal pixel value
 TEXPTIME,n,primary,,240,Float,TRUE,,"The arithmetic sum of the integration time of all exposures included in this
@@ -53,5 +53,5 @@ OBID,n,primary,,311,Integer,TRUE,,Observation Block ID run number
 PRODCATG,n,primary,,SCIENCE.IMAGE,String,TRUE,,Data product category
 CHECKSUM,y,primary,,B5445389D6586A3E,String,FALSE,,HDU checksum
 DATASUM,y,primary,,0265279410,String,FALSE,,Data unit checksum
-COMMENT,n,primary,Any comment,Any comment,String,TRUE,,
+COMMENT,n,primary,,Any comment,String,TRUE,,
 FOCRED,n,primary,,FALSE,boolean,TRUE,,Focal reducer used

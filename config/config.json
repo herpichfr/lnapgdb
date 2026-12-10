@@ -9,7 +9,8 @@
       "raw_data_directory": "$SPARC4_PATH",
       "failed_directory": "$SPARC4_FAILED_PATH",
       "model_name": "sparc4.json",
-      "enforce_night_folder": true
+      "enforce_night_folder": true,
+      "ignored_keywords": ["WPPOSSEQ", "SDKVRSN", "HWSYNC", "TFOCSTAT"]
     },
     "echarpe": {
       "name": "ECHARPE",
@@ -43,9 +44,6 @@
   },
 
   "reporting": {
-    "instruments": ["sparc4", "cam1"],
-    "ccb_pending_keywords": {
-      "sparc4": ["WPPOSSEQ", "SDKVRSN", "HWSYNC", "TFOCSTAT"]
-    }
+    "instruments": ["sparc4", "cam1"]
   }
 }
