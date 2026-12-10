@@ -343,6 +343,34 @@ def _sync_file_identity(conn, db_schema):
         conn.execute(text(statement))
 
 
+def _sync_ccdtemp(conn, db_schema):
+    """
+    Retype "CCDTEMP" to double precision, on the open transaction `conn`, in
+    every base table of db_schema where it is still an integer type
+    (smallint/integer/bigint). The table set is read from
+    information_schema, not hardcoded: sparc4, cam1 and echarpe qualify today.
+    A column that is already double precision/real/numeric is not touched.
+
+    Idempotent: a second run finds no integer "CCDTEMP" and executes nothing.
+    """
+    tables = conn.execute(text(
+        'SELECT c.table_name FROM information_schema.columns c '
+        'JOIN information_schema.tables t '
+        'ON t.table_schema = c.table_schema AND t.table_name = c.table_name '
+        "WHERE c.table_schema = :schema AND t.table_type = 'BASE TABLE' "
+        "AND c.column_name = 'CCDTEMP' "
+        "AND c.data_type IN ('smallint', 'integer', 'bigint') "
+        'ORDER BY c.table_name'), {'schema': db_schema}).scalars().all()
+    for name in tables:
+        statement = (f'ALTER TABLE {db_schema}.{_quote_ident(name)} '
+                     f'ALTER COLUMN "CCDTEMP" TYPE double precision '
+                     f'USING "CCDTEMP"::double precision;')
+        print(f"Executing: {statement}")
+        conn.execute(text(statement))
+    if not tables:
+        print('No integer "CCDTEMP" column found: nothing to retype.')
+
+
 def sync_schema(engine, db_schema):
     """
     Idempotently bring an existing primary_table up to date with the models,
@@ -365,6 +393,12 @@ def sync_schema(engine, db_schema):
       catalogs, not by name) and a unique constraint on raw_path is added if
       raw_path has none. It refuses, with a RuntimeError that rolls the whole
       sync back, when raw_path values are repeated. Idempotent.
+    - retype "CCDTEMP" to double precision in every table of the schema where
+      it is still an integer type (sparc4, cam1, echarpe). The models declare
+      it float (range -180,25) since 978d08a, but create_all never alters an
+      existing column. Values are preserved; the tables are found in
+      information_schema, not hardcoded. Skipped per table if the column is
+      already double precision/real/numeric.
     """
     alter_statements = [
         f'ALTER TABLE {db_schema}.primary_table ADD COLUMN IF NOT EXISTS ra_deg  double precision;',
@@ -388,6 +422,7 @@ def sync_schema(engine, db_schema):
             print(f"Executing: {statement}")
             conn.execute(text(statement))
         _sync_file_identity(conn, db_schema)
+        _sync_ccdtemp(conn, db_schema)
 
     # NOTE: CREATE INDEX CONCURRENTLY cannot run inside a transaction block,
     # so it needs a connection with autocommit rather than the default
@@ -399,7 +434,7 @@ def sync_schema(engine, db_schema):
             conn.execute(text(statement))
 
     print("Schema sync complete: ra_deg/dec_deg columns and indexes are present, UTDATE is varchar, EQUINOX is nullable, "
-          "FILENAME is not unique, raw_path is unique.")
+          "FILENAME is not unique, raw_path is unique, CCDTEMP is double precision.")
 
 
 def backfill_coords(engine, db_schema, batch_size=5000):
