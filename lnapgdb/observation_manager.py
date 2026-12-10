@@ -49,6 +49,12 @@ def parse_arguments():
                         help='Root directories to monitor for new images')
     parser.add_argument('--config', type=str, default='config.json',
                         help='Path to the configuration file')
+    parser.add_argument('--instrument', type=str, required=True,
+                        help="The single instrument (a key of config "
+                             "'instruments', e.g. sparc4, cam1) this run "
+                             "ingests; files whose INSTRUME header resolves "
+                             "to another instrument are rejected and "
+                             "reported, never inserted")
     parser.add_argument('--db_schema', type=str,
                         default='public',
                         choices=['public', 'dev', 'cyc', 'prod'],
@@ -68,6 +74,20 @@ def parse_arguments():
                         help='Time interval (in seconds) to check for new images')
     parser.add_argument('--avoid_work_hours', action='store_true',
                         help="Stop watching directories during the night.")
+    parser.add_argument('--scan-window', type=str, default='10:00-16:00',
+                        help="Local-time window HH:MM-HH:MM in which the "
+                             "service processes new files; outside it the "
+                             "service waits (default: 10:00-16:00)")
+    parser.add_argument('--exit-after-window', action='store_true',
+                        help="Exit cleanly once the scan window has ended "
+                             "for the day instead of waiting for the next "
+                             "one (for a systemd timer that starts the "
+                             "service every morning)")
+    parser.add_argument('--state-file', type=str, default=None,
+                        help="JSON file where the watcher keeps its "
+                             "checkpoint, so a restarted service resumes "
+                             "where it stopped instead of skipping the files "
+                             "written while it was down")
     parser.add_argument("--check-db", action="store_true",
                         help="Check if FITS files are already inserted in the database.")
     parser.add_argument("--date", type=str, help="Data no formato YYYYMMDD")
@@ -92,7 +112,17 @@ def parse_arguments():
     parser.add_argument('--verbose', '-v', action='store_true',
                         help='Enable verbose logging')
 
-    return parser.parse_args()
+    args = parser.parse_args()
+    args.instrument = args.instrument.strip().lower()
+    try:
+        start_text, end_text = args.scan_window.split('-')
+        args.scan_start = datetime.strptime(start_text.strip(), '%H:%M').time()
+        args.scan_end = datetime.strptime(end_text.strip(), '%H:%M').time()
+    except ValueError:
+        parser.error(f"--scan-window must look like HH:MM-HH:MM, got {args.scan_window!r}")
+    if args.scan_start >= args.scan_end:
+        parser.error("--scan-window start must be earlier than its end")
+    return args
 
 
 def get_git_branch():
@@ -378,17 +408,31 @@ def main():
     observation_manager = ObservationManager(args)
     db_schema = observation_manager.db_schema
 
+    # NOTE: one run ingests exactly one instrument, so data from different
+    # instruments sharing a raw directory are never mixed in a run.
+    known_instruments = sorted(
+        str(k).lower()
+        for k in observation_manager.config.get('instruments', {}))
+    if args.instrument not in known_instruments:
+        observation_manager.logger.critical(
+            f"Unknown instrument '{args.instrument}'; configured "
+            f"instruments: {known_instruments}")
+        exit(2)
+
     if args.watch_dir:
         watcher = FileWatcher(
             directories=args.watch_dir,
             poll_interval=args.cadence,
-            exclude_today_dir=args.avoid_work_hours
+            exclude_today_dir=args.avoid_work_hours,
+            state_file=args.state_file
         )
     else:
         watcher = FileWatcher(
             config=observation_manager.config,
             poll_interval=args.cadence,
-            exclude_today_dir=args.avoid_work_hours
+            exclude_today_dir=args.avoid_work_hours,
+            instrument=args.instrument,
+            state_file=args.state_file
         )
 
     git_branch = get_git_branch()
@@ -452,7 +496,8 @@ def main():
                 nprocs=test_nprocs,
                 config=observation_manager.config,
                 debug=args.debug,
-                logger=observation_manager.logger
+                logger=observation_manager.logger,
+                instrument=args.instrument
             )
 
             p_df, i_df = data_collector.collect_data()
@@ -530,8 +575,19 @@ def main():
         watcher_iter = iter(watcher.watch())
 
         while True:
-            current_hour = datetime.now().hour
-            if not (10 <= current_hour < 16):
+            # Everything handed out by the previous next() has been handled
+            # by now, so its checkpoint is safe to persist. Skipped until the
+            # watcher has initialized, so an uninitialized (0.0) checkpoint
+            # never overwrites a saved one.
+            if watcher.initialized:
+                watcher.save_state()
+
+            now_time = datetime.now().time()
+            if not (args.scan_start <= now_time < args.scan_end):
+                if args.exit_after_window and now_time >= args.scan_end:
+                    observation_manager.logger.info(
+                        f"Scan window {args.scan_window} has ended; exiting.")
+                    break
                 time.sleep(args.cadence)
                 continue
 
@@ -557,7 +613,8 @@ def main():
                     nprocs=service_nprocs,
                     config=observation_manager.config,
                     debug=args.debug,
-                    logger=observation_manager.logger
+                    logger=observation_manager.logger,
+                    instrument=args.instrument
                 )
 
                 p_df, i_df = data_collector.collect_data()

@@ -124,8 +124,21 @@ editable install.
 ### 6. Run the project
 
 ```bash
-lnapgdb-observation-manager
-# equivalent to: python -m lnapgdb.observation_manager
+lnapgdb-observation-manager --instrument sparc4
+# equivalent to: python -m lnapgdb.observation_manager --instrument sparc4
+```
+
+`--instrument` is required: a run ingests exactly **one** instrument (a key of
+`instruments` in `config/config.json`), so data from different instruments are
+never mixed, even when they share a raw directory (e.g. `/mnt/sto01/bc060`
+holds BC060 telescope data). When watching, only that instrument's directory
+is monitored. Files whose `INSTRUME` header resolves to another instrument are
+rejected, logged as an error and reported, never inserted. An unknown
+instrument aborts the run with exit code 2.
+
+```bash
+python -m lnapgdb.observation_manager --instrument sparc4 --db_schema dev --test --test_images '/mnt/sparc4/*/20261208/*.fits' -n 16
+python -m lnapgdb.observation_manager --instrument cam1 --db_schema dev --test --test_images '/mnt/sto01/bc060/<night>/*.fits' -n 16
 ```
 
 ### 📄 Logs
@@ -135,30 +148,69 @@ are written to a `logs/` folder in the **home directory of the user running
 the code** (`~/logs`), which is created automatically if it doesn't exist
 yet. Log files are never written inside the package/installation directory.
 
+### Scheduled ingestion (`lnapgdb-ingest@.service` / `.timer`)
+
+`deploy/systemd/lnapgdb-ingest@.{service,timer}` is a template with one
+instance per instrument. The timer starts `lnapgdb-ingest@sparc4.timer` and
+`lnapgdb-ingest@cam1.timer` at 09:00; each service watches its instrument's
+raw-data root and stops scanning at 16:00
+(`--scan-window 09:00-16:00 --exit-after-window`). It resumes from its
+checkpoint at the next start (`--state-file
+~/.local/state/lnapgdb/watcher_<instrument>.json`), so files written while the
+service was down are not skipped. Ingestion writes to schema `dev`.
+
+Install (the service reads `credentials/env.sh` for the raw-data mount points):
+
+```bash
+cp deploy/systemd/lnapgdb-ingest@.* ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now lnapgdb-ingest@sparc4.timer lnapgdb-ingest@cam1.timer
+```
+
+The three options used here are new in `observation_manager`:
+`--scan-window HH:MM-HH:MM` (default `10:00-16:00`, the local-time window in
+which new files are processed), `--exit-after-window` (exit cleanly once the
+window has ended instead of waiting for the next one) and `--state-file PATH`
+(JSON checkpoint file; without it the watcher starts from the newest file as
+before).
+
 ### 📧 Daily ingestion report
 
 `python -m lnapgdb.ingest_report` (or `lnapgdb-ingest-report`) builds the
-ingestion report of one instrument for one night and, with `--send`, e-mails
-it. It cross-checks the raw files on disk, the rows in the database (read
-only) and the issue log that `observation_manager` writes to
-`~/logs/ingest_issues/<instrument>_<night>.jsonl`, and always saves the report
+ingestion report of every instrument listed in `reporting.instruments` of
+`config/config.json` (SPARC4 and CAM1) for one night and, with `--send`,
+e-mails ONE daily digest of all of them. For each instrument it cross-checks
+the raw files on disk, the rows in the database (read only) and the issue log
+that `observation_manager` writes to
+`~/logs/ingest_issues/<instrument>_<night>.jsonl`, and always saves its report
 as `.txt` and `.html` (plus a `.csv` of the files missing from the database,
-or recorded there under a different path) in `~/logs/ingest_reports/`.
+or recorded there under a different path) in `~/logs/ingest_reports/`, next to
+the digest (`digest_<night>_<schema>.txt` and `.html`).
 
 ```bash
 . credentials/env.sh   # raw-data mount points
-python -m lnapgdb.ingest_report                              # yesterday, SPARC4, build and save only
-python -m lnapgdb.ingest_report --night 20261207 --instrument sparc4 --db_schema dev
+python -m lnapgdb.ingest_report                              # yesterday, all reporting instruments, build and save only
+python -m lnapgdb.ingest_report --night 20261207 --instrument sparc4 cam1 --db_schema dev
 python -m lnapgdb.ingest_report --night 20261207 --send --to me@example.org   # e-mail to a test recipient
 ```
 
-Options: `--night YYYYMMDD` (default yesterday), `--instrument` (must be listed
-in `reporting.instruments` of `config/config.json`), `--db_schema`, `--config`,
-`--send`, `--to` (overrides the recipients in `smtp.json`). The subject reads
-`[lnapgdb][SPARC4][dev] 20261207 OK: 1067/1067 ingested, 0 failed`, with
-`ATTENTION` instead of `OK` when a file is missing, rejected or failed to
+Options: `--night YYYYMMDD` (default yesterday), `--instrument NAME [NAME ...]`
+(default: every instrument in `reporting.instruments`, in that order; each name
+must be listed there), `--db_schema`, `--config`, `--send`, `--to` (overrides
+the recipients in `smtp.json`). The e-mail is always the digest, also when a
+single `--instrument` is given. Its body has a status table with one row per
+instrument, the full detail of the instruments that need attention, one line
+for each of the others and the list of attachments (the full HTML report of
+each instrument with data, plus its `.csv` when present). The subject stays
+short however many instruments are reported, e.g.
+`[lnapgdb][dev] 20261207 OK: 2 of 2 instrument(s) with data, 2131/2131 ingested`
+or `[lnapgdb][dev] 20261207 ATTENTION 1/2: SPARC4 1060/1067 (2 failed)`. An
+instrument is `OK`, `ATTENTION` when a file is missing, rejected or failed to
 insert, or a keyword appears that is neither in the model nor listed as
-pending. A misnamed night folder (see below) whose files are dated on the
+pending, `NO DATA` when it did not observe (no file on disk and no issue log
+for the night; the whole digest is `NO DATA` when every instrument is), or
+`ERROR` when its report could not be built (this never prevents the others
+from being reported). A misnamed night folder (see below) whose files are dated on the
 reported night (e.g. `20271207` for `20261207`) is not counted in that night:
 it gets its own section, with how many of its files are in the database
 anyway, and turns the status to `ATTENTION`; misnamed folders of other nights
@@ -173,6 +225,16 @@ and are reported in their own section. When the night has no issue log, the
 header keywords outside the model are taken from a scan of the primary headers
 of the night's files (marked as such in the report), and the sections that only
 the issue log can fill say "Not available: no issue log for this night".
+
+An instrument with `"legacy": true` in `config/config.json` (CAM1 and all its
+variations) is made model-compatible by a separate sync pipeline that leaves
+the original legacy keywords in the header, so only its data-model keywords
+are tracked. Its header keywords outside the model are ignored silently at
+ingestion (logged at DEBUG, never a WARNING, so they do not reach the issue
+log); in the report the two keyword sections are replaced by a single
+"Keywords outside the model" note and these keywords never make the instrument
+`ATTENTION`. SPARC4 and any other non-legacy instrument keep the behaviour
+described above.
 
 #### Night-folder policy
 
@@ -203,15 +265,16 @@ message and a non-zero exit status.
 `host` and `port` default to `smtp.gmail.com` and `587` (STARTTLS). For Gmail
 the password must be an app password, not the account password.
 
-To send the report every day at 16:30 (after the 10:00-16:00 ingestion window),
-install the user timer from `deploy/systemd/`:
+To send the digest every day at 16:30 (after the 09:00-16:00 ingestion window),
+install the user timer from `deploy/systemd/`. It reports every instrument in
+`reporting.instruments`; to add one to the digest, add its name there:
 
 ```bash
 mkdir -p ~/.config/systemd/user
-cp deploy/systemd/lnapgdb-sparc4-report.{service,timer} ~/.config/systemd/user/
+cp deploy/systemd/lnapgdb-ingest-report.{service,timer} ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now lnapgdb-sparc4-report.timer
-systemctl --user list-timers lnapgdb-sparc4-report.timer
+systemctl --user enable --now lnapgdb-ingest-report.timer
+systemctl --user list-timers lnapgdb-ingest-report.timer
 ```
 
 ---

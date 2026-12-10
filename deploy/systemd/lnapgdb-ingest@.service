@@ -1,0 +1,20 @@
+[Unit]
+Description=lnapgdb ingestion of %i: watch its raw-data root and ingest new files 09:00-16:00
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Dropbox/lnapgdb
+Environment=TMPDIR=/ssdsto1/data/mnt
+# env.sh exports the raw-data mount points ($SPARC4_PATH, $BC060_PATH, ...)
+# that config/config.json refers to. The service exits by itself at the end
+# of --scan-window; the timer starts it again the next morning, and
+# --state-file lets it resume from where it stopped.
+ExecStart=/bin/bash -c '. credentials/env.sh && exec %h/py313/bin/python -m lnapgdb.observation_manager --instrument %i --db_schema dev --scan-window 09:00-16:00 --exit-after-window --state-file %h/.local/state/lnapgdb/watcher_%i.json --verbose --log-level INFO --log-file %h/logs/lnapgdb_ingest_%i.log'
+Restart=on-failure
+RestartSec=5min
+# Backstop in case a batch hangs past the window
+RuntimeMaxSec=10h
+MemoryMax=24G
+MemorySwapMax=8G

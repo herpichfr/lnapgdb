@@ -11,6 +11,7 @@ Author: Thaiane Cassetari
 import time
 import os
 import re
+import json
 from pathlib import Path
 from typing import List
 
@@ -48,11 +49,14 @@ class FileWatcher:
         poll_interval=1,
         extensions=None,
         process_existing=False,
-        exclude_today_dir=True
+        exclude_today_dir=True,
+        instrument: str = None,
+        state_file: str = None
     ):
         self.extensions = extensions or {'.fits', '.fit', '.fts'}
         self.poll_interval = poll_interval
         self.process_existing = process_existing
+        self.state_file = Path(state_file).expanduser() if state_file else None
 
         # State tracking -> highest timestamp seen and files sharing that exact timestamp
         self.last_checkpoint = 0.0
@@ -64,9 +68,44 @@ class FileWatcher:
         self.exclude_today = exclude_today_dir if exclude_today_dir else True
 
         if config:
-            self.directories = self._load_directories_from_config(config)
+            self.directories = self._load_directories_from_config(
+                config, instrument=instrument)
         else:
             self.directories = [Path(d) for d in (directories or [])]
+
+    def _load_state(self):
+        """
+        Restore last_checkpoint and seen_files_at_checkpoint from
+        self.state_file. Returns True if a usable state was loaded.
+        """
+        if not self.state_file or not self.state_file.exists():
+            return False
+        try:
+            with open(self.state_file) as fh:
+                state = json.load(fh)
+            self.last_checkpoint = float(state["last_checkpoint"])
+            self.seen_files_at_checkpoint = set(
+                state.get("seen_files_at_checkpoint", []))
+            return True
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            print(f"WARNING: Ignoring unreadable watcher state "
+                  f"{self.state_file}: {e}")
+            return False
+
+    def save_state(self):
+        """
+        Persist the checkpoint so a restarted watcher resumes where this one
+        stopped. Written atomically; a no-op without a state file.
+        """
+        if not self.state_file:
+            return
+        self.state_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.state_file.with_name(self.state_file.name + ".tmp")
+        with open(tmp, "w") as fh:
+            json.dump({"last_checkpoint": self.last_checkpoint,
+                       "seen_files_at_checkpoint":
+                           sorted(self.seen_files_at_checkpoint)}, fh)
+        os.replace(tmp, self.state_file)
 
     def initialize(self):
         """
@@ -77,6 +116,16 @@ class FileWatcher:
             self.last_checkpoint = 0.0
             self.initialized = True
             print("Watcher initialized. Processing existing files.")
+            return
+
+        if self._load_state():
+            self.active_directories = []
+            for root_dir in self.directories:
+                self.active_directories.extend(
+                    self._find_active_directories(root_dir))
+            self.initialized = True
+            print(f"Watcher resumed from {self.state_file}. "
+                  f"Starting point: {self.last_checkpoint}")
             return
 
         newest_file_mtime = 0
@@ -103,6 +152,7 @@ class FileWatcher:
 
         self.initialized = True
         print(f"Watcher initialized. Starting point: {self.last_checkpoint}")
+        self.save_state()
 
     def _find_latest_directory(self, root_directory: Path):
         """
@@ -264,13 +314,16 @@ class FileWatcher:
 
             time.sleep(self.poll_interval)
 
-    def _load_directories_from_config(self, config):
+    def _load_directories_from_config(self, config, instrument=None):
         """
-        Load directories from config file.
+        Load directories from config file. When `instrument` is given, only
+        that instrument's directory is kept.
         """
         directories = []
 
         for instrument_name, full_path, exists in resolve_instrument_directories(config):
+            if instrument and instrument_name.lower() != instrument.lower():
+                continue
             if exists:
                 print(f"DEBUG: Watching {full_path}")
                 directories.append(full_path)
