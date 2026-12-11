@@ -16,7 +16,9 @@ that both instruments are compared over the same calendar; and from 2026-06-01.
 - Over the common period 2026-09-17 to 2026-12-10 (85 calendar nights),
   SPARC4 was used on 51 non-engineering nights and took science on 30; Cam1
   was used on 32 and took science on 17.
-- Science-grade share of the files: SPARC4 43.2 %, Cam1 30.3 %. Calibrations
+- Science-grade share of the files: SPARC4 44.4 % (43.2 % with an object
+  name plus 1.2 % with a blank one, which the user counts as science), Cam1
+  30.3 %. Calibrations
   are the rest almost entirely (54.2 % and 66.6 %); dropped test, focus and
   centring frames are 1.4 % and 3.0 %.
 - On a night with science, both instruments collect about the same exposure
@@ -187,6 +189,19 @@ ingested on 2026-12-11 from 08:35 to 10:48 with `observation_manager --test
 night, 0 ERROR and 0 CRITICAL. The night 20261210 (3,924 files) came in through
 the 09:00 service. Not in `dev`: 20260916 (519 files, regular folder, before
 the first regular night).
+
+## Decisions taken after the first issue (2026-12-11)
+
+- SPARC4 files of type OBJECT with a blank OBJECT count as science. SPARC4
+  science is therefore 94,890 files (44.4 %) in both periods; the tables keep
+  the two lines apart. The science exposure hours already included them.
+- SPARC4 focus frames are excluded from ingestion, as for Cam1. The 4,274
+  SPARC4 rows of type FOCUS in `dev` (all nights, including the backfilled
+  ones) were deleted on 2026-12-11, leaving 234,293 SPARC4 rows in `dev`. The
+  statistics already counted focus frames as dropped, so no figure changes.
+- SPARC4 test frames (OBJECT containing `test`) are excluded from ingestion
+  too. The 2,649 such rows in `dev` were deleted on 2026-12-11; `dev` now
+  holds 231,644 SPARC4 rows. They were already counted as dropped.
 
 ## Caveats
 
