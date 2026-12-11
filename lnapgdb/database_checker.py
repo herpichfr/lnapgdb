@@ -12,6 +12,7 @@ try:
     from .log_utils import setup_logging, get_log_dir, ensure_not_root
     from .insertdb import InsertDB
     from .file_watcher import resolve_instrument_directories
+    from .data_collector import resolve_exclusion_rules, find_excluded
 except ImportError:
     # Allow running this file directly without the package having been
     # installed, by putting the repo root on sys.path and importing lnapgdb
@@ -21,6 +22,7 @@ except ImportError:
     from lnapgdb.log_utils import setup_logging, get_log_dir, ensure_not_root
     from lnapgdb.insertdb import InsertDB
     from lnapgdb.file_watcher import resolve_instrument_directories
+    from lnapgdb.data_collector import resolve_exclusion_rules, find_excluded
 
 
 def default_check_date():
@@ -55,6 +57,10 @@ class DatabaseChecker:
 
         self.db = db
         self.schema = schema
+        # NOTE: files that an exclusion rule of the config keeps out of the
+        # database are not "missing"; see run().
+        self.exclusion_rules = resolve_exclusion_rules(config)
+        self.excluded_files = {}
         self.extensions = extensions or {'.fits', '.fit', '.fts'}
 
         # Default to yesterday if no date is provided
@@ -158,7 +164,11 @@ class DatabaseChecker:
     def run(self):
         """
         Scan disk, cross-reference against the DB, and log whichever files
-        are missing. Returns the path to the missing-files log written (the
+        are missing. A file that is not in the DB but that an exclusion rule
+        of the config keeps out of it (found by its header, see
+        data_collector.find_excluded) is not missing: it is counted apart
+        (self.excluded_files, {file: reason}) and left out of the log.
+        Returns the path to the missing-files log written (the
         same path retry_missing.py resolves via missing_log_path()), or None
         if there was nothing to report.
         """
@@ -180,6 +190,13 @@ class DatabaseChecker:
             file for file in files
             if os.path.normpath(os.path.abspath(file)) not in db_files]
 
+        self.excluded_files = find_excluded(missing_files, self.exclusion_rules)
+        if self.excluded_files:
+            missing_files = [file for file in missing_files
+                             if file not in self.excluded_files]
+            print(f"Arquivos excluidos da ingestao por regra (nao sao "
+                  f"faltantes): {len(self.excluded_files)}")
+
         print(f"Arquivos faltantes: {len(missing_files)}")
 
         if missing_files:
@@ -194,7 +211,9 @@ class DatabaseChecker:
             return str(log_name)
         else:
             print(
-                "✅ Sucesso! Todos os arquivos do disco estão presentes no banco de dados.")
+                "✅ Sucesso! Todos os arquivos do disco estão presentes no banco de dados"
+                + (" (exceto os excluidos por regra)." if self.excluded_files
+                   else "."))
             return None
 
 

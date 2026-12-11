@@ -10,7 +10,18 @@
       "failed_directory": "$SPARC4_FAILED_PATH",
       "model_name": "sparc4.json",
       "enforce_night_folder": true,
-      "ignored_keywords": ["WPPOSSEQ", "SDKVRSN", "HWSYNC", "TFOCSTAT"]
+      "ignored_keywords": ["WPPOSSEQ", "SDKVRSN", "HWSYNC", "TFOCSTAT"],
+      "exclude": [
+        {
+          "label": "focus frame",
+          "obstype": ["FOCUS"],
+          "object_patterns": ["foco|focus"]
+        },
+        {
+          "label": "test frame",
+          "object_patterns": ["test"]
+        }
+      ]
     },
     "echarpe": {
       "name": "ECHARPE",

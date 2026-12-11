@@ -94,6 +94,12 @@ observed read-only on 2026-12-10. At that date the schema `dev` held the
 tables `primary_table`, `sparc4`, `cam1`, `echarpe` and `robocam`; the schemas
 `cyc` and `prod` held no tables of this model.
 
+The exclusion rules of section 5.13 (SPARC4 focus and test frames) were added on
+2026-12-11, after the baseline commit, in the working tree of branch `dev`. The
+statements about it (sections 2.6, 3.1, 5.1, 5.11, 5.12, 5.13, 7.1 to 7.5, 8.1,
+8.2, 10 F-24, 11.3, 12 L-06, L-11 and L-17) describe the code of that working
+tree, not the baseline commit.
+
 ### 1.4 Conventions
 
 - Source references use the form `file:function`. A bare file name refers to
@@ -273,7 +279,8 @@ the directory of the selected instrument, then loops:
    `--nprocs` option is ignored in this mode);
 5. when at least one row is valid, run `InsertDB.insert_batch`, then
    `record_ingest_issues`; when no row is valid, record the issues and write the
-   whole batch to the failed-files log.
+   batch to the failed-files log, without the files excluded by rule (section
+   5.13), which are never written there.
 
 A collection or insertion exception is logged, the batch is written to the
 failed-files log and the loop continues; the checkpoint has already advanced,
@@ -303,7 +310,9 @@ Common behaviour:
 - `--failed-files-log` (default `~/logs/failed_files.log`, or the environment
   variable `FAILED_FILES_LOG_PATH`) receives tab-separated lines with time,
   path and reason from `ObservationManager.write_failed_files`. The batch-level
-  reasons list every path of the batch, not only the failed ones.
+  reasons list every path of the batch, not only the failed ones, except the
+  files excluded by rule (section 5.13;
+  `observation_manager.py:without_excluded`).
 
 ### 2.7 Selection of the database schema
 
@@ -378,15 +387,16 @@ always looked up inside `config/`).
 | `legacy` | instrument | Boolean. When true, header keywords outside the model are ignored silently (section 5.10) and not reported | `data_collector.py:resolve_legacy_instruments`, `ingest_report.py:build_report` |
 | `enforce_night_folder` | instrument | Boolean. When true, the night-folder rule of section 5.9 is applied | `data_collector.py:resolve_night_folder_roots` |
 | `ignored_keywords` | instrument | List of header keywords left out of the check (section 5.10) | `data_collector.py:resolve_ignored_keywords`, `ingest_report.py:build_report` |
+| `exclude` | instrument | One object, or a list of objects, each with `obstype` (list of OBSTYPE values), `object_patterns` (list of regular expressions, searched case-insensitively in OBJECT) and an optional `label` (text of the log message). A file that matches is kept out of the database on purpose (section 5.13) | `data_collector.py:resolve_exclusion_rules`, `ingest_report.py:build_report`, `database_checker.py:DatabaseChecker` |
 | `reporting.instruments` | top | Ordered list of the instruments that the daily report covers; `--instrument` of the report MUST be a subset | `ingest_report.py:main`, `build_digest` |
 
 State of the file at the baseline:
 
-| Instrument key | `legacy` | `enforce_night_folder` | `ignored_keywords` | In `reporting.instruments` |
-|---|---|---|---|---|
-| `sparc4` | no | `true` | `WPPOSSEQ`, `SDKVRSN`, `HWSYNC`, `TFOCSTAT` | yes |
-| `cam1` | `true` | no | none | yes |
-| `robocam`, `echarpe`, `iagpol` | no | no | none | no |
+| Instrument key | `legacy` | `enforce_night_folder` | `ignored_keywords` | `exclude` | In `reporting.instruments` |
+|---|---|---|---|---|---|
+| `sparc4` | no | `true` | `WPPOSSEQ`, `SDKVRSN`, `HWSYNC`, `TFOCSTAT` | focus frames: `OBSTYPE` `FOCUS`, or `OBJECT` matching `foco\|focus`; test frames: `OBJECT` matching `test` | yes |
+| `cam1` | `true` | no | none | none | yes |
+| `robocam`, `echarpe`, `iagpol` | no | no | none | none | no |
 
 ### 3.2 The `$VARIABLE` indirection and `credentials/env.sh`
 
@@ -644,19 +654,21 @@ limits and descriptions are in the sibling interface documents.
 path. The first check that fails ends the processing of the file; the file is
 then "rejected": no row is produced, the reason is kept in the issue list of
 the file (section 5.11) and the path is written to the failed-files log
-(section 5.12).
+(section 5.12). Step 4 is the one exception: a file that matches an exclusion
+rule ends there as "excluded", which is not a rejection (section 5.13).
 
 | Step | Check | Failure message (level) |
 |---|---|---|
 | 1 | The file opens as FITS (`fits.open(..., checksum=True)`) and the primary header is read | `Error opening file '<path>': <reason>` (ERROR) |
 | 2 | The header has an `INSTRUME` card | `File '<path>' is missing 'INSTRUME' keyword in header.` (CRITICAL) |
 | 3 | `INSTRUME`, lower-cased, equals the instrument of the run (`--instrument`), when one is given | `File '<path>' has INSTRUME '<value>' but this run ingests only '<instrument>'; not ingested.` (ERROR) |
-| 4 | Night-folder rule, for instruments with `enforce_night_folder` (section 5.9) | `File '<path>' is in a misnamed night folder '<folder>' (<reason>); not ingested.` (CRITICAL) |
-| 5 | A model exists for that `INSTRUME` | `File '<path>' has unknown instrument '<instrument>' in header.` (CRITICAL) |
-| 6 | `validate_data` against the primary and instrument models (sections 5.2 to 5.8) | see below, then `File '<path>' failed validation and will be skipped.` (ERROR) |
+| 4 | Exclusion rule of the instrument, for instruments with `exclude` (section 5.13) | Not a failure: `File '<path>' excluded from ingestion: <reason>` (WARNING, text log only); no row, no rejection |
+| 5 | Night-folder rule, for instruments with `enforce_night_folder` (section 5.9) | `File '<path>' is in a misnamed night folder '<folder>' (<reason>); not ingested.` (CRITICAL) |
+| 6 | A model exists for that `INSTRUME` | `File '<path>' has unknown instrument '<instrument>' in header.` (CRITICAL) |
+| 7 | `validate_data` against the primary and instrument models (sections 5.2 to 5.8) | see below, then `File '<path>' failed validation and will be skipped.` (ERROR) |
 
-After step 6 the record receives `raw_path`, `ra_deg` and `dec_deg` (section
-5.8). A file that passes step 6 yields a row for the primary table and a row for
+After step 7 the record receives `raw_path`, `ra_deg` and `dec_deg` (section
+5.8). A file that passes step 7 yields a row for the primary table and a row for
 the instrument table.
 
 Notes on step 1: the pipeline asks astropy to verify the checksum
@@ -678,7 +690,9 @@ flowchart TD
     C -- no --> R2[reject: CRITICAL]
     C -- yes --> D{INSTRUME equals run instrument?}
     D -- no --> R3[reject: ERROR]
-    D -- yes --> E{night-folder rule ok?}
+    D -- yes --> X{matches an exclusion rule?}
+    X -- yes --> EX[excluded: WARNING, no row, not a failure]
+    X -- no --> E{night-folder rule ok?}
     E -- no --> R4[reject: CRITICAL]
     E -- yes --> F{model for INSTRUME?}
     F -- no --> R5[reject: CRITICAL]
@@ -849,7 +863,7 @@ raw root is ingested only if it sits in a correctly named night folder
 (`data_collector.py:check_night_folder`, `_locate_night_folder`). The nearest
 parent folder, going up from the file towards the raw root, whose name is
 exactly eight digits is the night folder. The file is misnamed, and refused
-with CRITICAL (step 4 of section 5.1), when:
+with CRITICAL (step 5 of section 5.1), when:
 
 1. no parent between the file and the raw root is named `YYYYMMDD`;
 2. that name is not a valid calendar date;
@@ -903,6 +917,10 @@ Consequences:
 - Messages emitted by the collector itself, outside the per-file recorder (for
   example the notice that a batch is processed sequentially, or the failure of
   the process pool), go to the text log only.
+- The WARNING of an excluded file (section 5.13) is emitted on the underlying
+  logger, not on the recorder: an excluded file has no issue, so nothing of it
+  is in `issues`, and the issue log carries an `excluded` record instead
+  (section 7.1).
 
 Level semantics:
 
@@ -931,13 +949,80 @@ baseline), cannot be created by an unprivileged account, so the fallback file
 `tmp/failed_fits_unknown.log` is used. A file with a missing or foreign
 `INSTRUME` is filed under the instrument of the run. This log holds paths only; the reason is in the issue log. Independently,
 `observation_manager` appends to `~/logs/failed_files.log` the batch-level
-failures (section 2.6).
+failures (section 2.6). A file excluded by rule (section 5.13) is written to
+neither.
 
 The command `lnapgdb-data-collector --fits_files '<glob>'` runs the collection
 alone, as a dry run: it validates and discards the result, never touches the
 database, and does not read the configuration (so the night-folder rule, the
-legacy flag, the ignored keywords and the failed-files directories are not
+exclusion rules, the legacy flag, the ignored keywords and the failed-files directories are not
 applied); its failed-files log goes to `~/logs/unknown_failed`.
+
+### 5.13 Exclusion by rule
+
+An instrument can keep chosen frames out of the database on purpose, by the
+`exclude` entry of its configuration (section 3.1). The first use is SPARC4,
+whose focus frames and test frames are not ingested (decisions of
+2026-12-11). Test frames are those whose `OBJECT` contains `test` (which also
+covers `teste`), the same rule the BC060 sync applies to Cam1. The mechanism is
+generic: other kinds of frame (for example centring) are added by
+configuration only.
+
+Matching (`data_collector.py:resolve_exclusion_rules`, `exclusion_reason`). Each
+rule has `obstype` (a list of OBSTYPE values) and `object_patterns` (a list of
+regular expressions) and an optional `label`. A file matches a rule when its
+`OBSTYPE` card, stripped and upper-cased, is in `obstype`, or when a pattern
+is found (`re.search`, case-insensitive) in the `OBJECT` card. The raw header
+cards are used, before any default or fallback. The rules are looked up by the
+lower-cased `INSTRUME` of the header. A pattern that is not a valid regular
+expression is ignored with a WARNING and the rest of the rule stays active; a
+rule with neither OBSTYPE value nor valid pattern is dropped.
+
+Effect on a file (`DataCollector.process_file`, step 4 of section 5.1). The check
+comes right after the check of the instrument of the run and before the
+night-folder rule, so a focus frame in a misnamed folder is excluded, not
+rejected. A matching file:
+
+- is not inserted: the collector returns no row for it;
+- is logged at WARNING, once, as
+  `File '<path>' excluded from ingestion: <label> (OBSTYPE <value>)` or
+  `... <label> (OBJECT '<value>' matches '<pattern>')`; for SPARC4,
+  `File '<path>' excluded from ingestion: focus frame (OBSTYPE FOCUS)`;
+- is not a failure: it is not written to `failed_fits.log` (section 5.12) nor to
+  the batch-level failed-files log, it is not a rejected file and it does not
+  change the status of the instrument.
+
+Where it is counted. The result of the file carries `excluded` and `reason`
+(`DataCollector.last_results`; `DataCollector.outcome_counts` gives the counts
+valid, rejected and excluded of a call). The collector logs, at INFO, how many
+files of the batch were excluded; the summary line of a service batch or of a
+test run adds `<n> file(s) excluded by rule`; a batch with nothing to insert
+says how many files were rejected and how many excluded. The issue log keeps an
+`excluded` record per file and an `excluded` count in the `batch` record
+(section 7.1). The daily report and the digest count them in a column and a
+section of their own (sections 7.2 to 7.5).
+
+The consistency of the other components:
+
+| Component | Treatment of an excluded file |
+|---|---|
+| Watcher (`file_watcher.py`) | No change. A file is handed out once, when its modification time passes the checkpoint, whatever its outcome; an excluded file is therefore never retried by the service, exactly as a rejected one is not (L-06) |
+| `database_checker` | The file is on disk and not in the database, so it would be "missing". For the files that are not in the database, the header is read and the rule applied (`data_collector.py:find_excluded`); excluded files are counted apart and left out of `missing_files_<night>.log` (section 8.1) |
+| `retry_missing` | If the missing-files log still lists such a file (log written before the rule), it is logged as excluded, not retried and not written back (section 8.2) |
+| `ingest_report` | Own category, not missing, not a failure, no ATTENTION (sections 7.3, 7.4) |
+| `insertdb.py` | No change: excluded files never reach the dataframes |
+
+The rule is not retroactive and the software never deletes rows. On 2026-12-11
+the schema `dev` held 4274 SPARC4 rows with `OBSTYPE` `FOCUS` (210 of them also
+with `foco` or `focus` in `OBJECT`; none had such an `OBJECT` with another
+`OBSTYPE`), in 18 nights from 20260919 to 20261208. They were removed the same
+day, by a separate explicit decision and after a CSV backup (cascade to the
+child table `sparc4`; `dev` then held 234293 SPARC4 rows, none matching the
+rule). The test-frame rule followed the same day: `dev` held 2649 SPARC4 rows
+whose `OBJECT` contains `test` (`TEST OBJECT` 1761, `test pol` 776, `teste`
+104, `test` 8; all `OBSTYPE` `OBJECT`), removed after a CSV backup; `dev` then
+held 231644 SPARC4 rows. Rows that match a rule in any other schema stay until
+removed the same way (section 9.8, L-17).
 
 ## 6. Insertion
 
@@ -1042,10 +1127,11 @@ carry `ts`, `mode` (`service` or `test`), `instrument` and `night`.
 
 | `type` | Written | Content |
 |---|---|---|
-| `batch` | once per (instrument, night) per cycle | `db_schema`, `collected`, `valid`, `rejected`, `inserted`, `insert_failed` |
+| `batch` | once per (instrument, night) per cycle | `db_schema`, `collected`, `valid`, `rejected`, `inserted`, `insert_failed`, `excluded` (`collected` counts the excluded files; `valid` and `rejected` do not) |
 | `aggregate` | once per distinct (level, template, key) | `level` (WARNING, ERROR, CRITICAL), `template` (the message with the key, the offending value and the path replaced by `{key}`, `{value}`, `{file}`; model constants stay), `key`, `count`, up to 5 sample `files` and up to 5 sample `values` |
 | `rejected` | once per refused file | `file` and the complete list `messages` of the file |
 | `insert_failed` | once per valid file the database refused | `file`, `reason` (section 6.4) |
+| `excluded` | once per file kept out of the database by an exclusion rule (section 5.13) | `file`, `reason` |
 
 Templates are produced by `data_collector.py:normalise_issue`; only the quoted
 value is replaced, never a bare substring. The files are append-only and are
@@ -1076,26 +1162,40 @@ obtained by a header scan of the night's files (`scan_headers`, 8 threads,
 primary header only, the same test as the validation) and the sections that
 only the log can fill say `Not available: no issue log for this night.`
 
+A file on disk that is not in the database and that an exclusion rule keeps out
+of it is "excluded", not "missing". It is recognised first by the `excluded`
+records of the issue log and, for the files that have no record and were not
+rejected or failed (never attempted), by a header check with the same rule
+(`data_collector.py:find_excluded`, 8 threads, primary header only), only when
+the instrument has an `exclude` rule.
+
 ### 7.3 Status of an instrument
 
 | Status | Condition (`ingest_report.py:build_report`) |
 |---|---|
-| ATTENTION | At least one of: a problem building the report (raw directory missing, database query failed); a misnamed night folder holding data of the night; files on disk and not in the database ("missing"); files in the database under a stale path (folder renamed or moved); files rejected, or failed at insertion, and still not in the database; keywords outside the model that are not on `ignored_keywords` (never for a legacy instrument); duplicate `raw_path` rows |
+| ATTENTION | At least one of: a problem building the report (raw directory missing, database query failed); a misnamed night folder holding data of the night; files on disk and not in the database ("missing", the files excluded by rule not included); files in the database under a stale path (folder renamed or moved); files rejected, or failed at insertion, and still not in the database; keywords outside the model that are not on `ignored_keywords` (never for a legacy instrument); duplicate `raw_path` rows |
 | NO DATA | Nothing on disk, no issue log for the night and none of the conditions above |
 | OK | Anything else |
 | ERROR | The report could not be built (shown in the digest only; the other instruments are not affected) |
 
 Defaults substituted, blanks nulled and value violations that did not refuse
-the file are listed in their own sections but do not change the status. A file
+the file are listed in their own sections but do not change the status. The
+same holds for the files excluded by rule (section 5.13): they have their own
+column and section and never make an instrument ATTENTION. A file
 that was rejected or failed earlier and is now in the database is "resolved"
 and no longer counts.
 
 ### 7.4 Sections of an instrument report
 
-Summary; Problems; Ingestion activity (one row per batch record); Completeness
-per channel (disk versus database, per folder, with totals); Misnamed night
+Summary; Problems; Ingestion activity (one row per batch record, with its
+excluded count); Completeness
+per channel (disk versus database, per folder, with totals; the files excluded by
+rule have their own column and are not counted as missing); Misnamed night
 folders; Files on disk not in the database (with the reason: `never attempted`,
-`rejected: <message>` or `insert failed: <reason>`); Ingested under a different
+`rejected: <message>` or `insert failed: <reason>`); Files excluded from
+ingestion by rule (file, reason and whether the issue log or a header check found
+it; capped at 50 rows, the full list is in the issue log, not in the CSV);
+Ingested under a different
 path (`match_moved`: a file on disk that is not in the database under its path
 is looked up by file name among the stored paths, and counts as ingested if a
 stored path with that name no longer exists on disk); Rejected files (cause:
@@ -1122,6 +1222,11 @@ NO DATA when every instrument is, and ATTENTION otherwise. Subject patterns:
 [lnapgdb][<schema>] <night> ATTENTION <flagged>/<n>: <INSTRUMENT> <in db>/<on disk> (<f> failed), ...
 [lnapgdb][<schema>] <night> NO DATA: no instrument observed
 ```
+
+The status table of the digest has an `excluded` column. When files were
+excluded by rule, `, <n> excluded` follows the ingested count of the OK subject,
+and `<n> excluded` joins the parenthesis of an ATTENTION fragment, after the
+failed count.
 
 With `--send`, the digest is sent as a multipart text and HTML message over
 SMTP with STARTTLS, with the full HTML report of every instrument that is not
@@ -1153,20 +1258,27 @@ files under every configured instrument root that sit in a folder named the
 night (any depth), reads the `raw_path` of the rows of that night from the
 database and writes the paths that are not in the database to
 `~/logs/missing_files_<night>.log` (`DatabaseChecker.run`, `missing_log_path`).
-The default night is yesterday. It compares paths, not file names. Its console
-messages are in Portuguese. The schema precedence is in section 2.7.
+The default night is yesterday. It compares paths, not file names. A file that
+is not in the database but that an exclusion rule keeps out of it (section
+5.13) is not missing: for the files not in the database the header is read and
+the rule applied, and the excluded ones are counted apart (console line
+`Arquivos excluidos da ingestao por regra`, attribute `excluded_files`) and left
+out of the log. Its console messages are in Portuguese. The schema precedence is
+in section 2.7.
 
 ### 8.2 `retry_missing`
 
 `lnapgdb-retry-missing --date YYYYMMDD --db_schema <schema>` (or
 `--missing-log <file>`) reads that log and re-ingests each existing file on its
 own, collecting and inserting one file at a time so that a bad file blocks
-nothing. It applies the policies of the configuration (night-folder rule, legacy
-flag, ignored keywords) but does not restrict the instrument and does not
+nothing. It applies the policies of the configuration (night-folder rule, exclusion
+rules, legacy flag, ignored keywords) but does not restrict the instrument and does not
 write the issue log.
 Files that still fail are written back to the missing-files log and their
 reasons appended to `<log>.errors.log`; when all succeed the log is renamed
-`<log>.resolved`. The schema defaults to `public`: it MUST be given.
+`<log>.resolved`. A file that an exclusion rule keeps out of the database
+(section 5.13) is logged as excluded, not retried, not written back and not
+counted as still missing; it is counted in the final line of the run. The schema defaults to `public`: it MUST be given.
 
 For the normal operating case, a backfill with `observation_manager
 --test_images` (section 9.6) is preferred because it applies the instrument
@@ -1391,6 +1503,7 @@ the service. Identifiers are used by the cross-references of this document.
 | F-21 | After a crash, files of the last batch appear again | The checkpoint is saved after a batch is handled; a crash in the middle reprocesses it | issue log shows duplicates | None; they fail as F-07 |
 | F-22 | Service killed (`MemoryMax` or `RuntimeMaxSec`) | Very large batch or hung network mount | `journalctl --user -u ...` | Backfill the night; adjust the limits in the unit |
 | F-23 | Warning that the branch suggests another schema | The working tree branch does not match `db_schema` | service log at start | Check the branch; the configuration wins in a service |
+| F-24 | WARNING `File '<path>' excluded from ingestion: <reason>`; the report shows files in "Files excluded from ingestion (by rule)" and an `excluded` count | An exclusion rule of the instrument (`exclude` in `config.json`, section 5.13) matched the file. Intended: for SPARC4, focus frames | service log, report, `excluded` records of the issue log | None. To change what is excluded, edit `exclude` (section 11.3); a file that must be ingested after all is backfilled once the rule no longer matches it (section 9.6) |
 
 ## 11. Extension procedures
 
@@ -1473,9 +1586,9 @@ the JSON (validation), never the database; in the reverse direction every file
 that lacks the card is refused afterwards, so verify first with the report of
 a real night.
 
-### 11.3 Ignore a keyword, mark an instrument legacy, enforce the night folder
+### 11.3 Ignore a keyword, mark an instrument legacy, enforce the night folder, exclude frames
 
-All three are changes of `config/config.json` only and take effect at the next
+All four are changes of `config/config.json` only and take effect at the next
 start of the service and of the report:
 
 - `ignored_keywords`: add the keyword name (case-insensitive). It applies only
@@ -1488,6 +1601,13 @@ start of the service and of the report:
   `YYYYMMDD` folder discipline and its `DATE-OBS` follows the convention of the
   rule (the date of the folder or of the day after it, observatory at UTC-3,
   section 5.9); otherwise every file is rejected.
+- `exclude`: to keep another kind of frame out of the database, add its OBSTYPE
+  value to `obstype`, or a regular expression to `object_patterns` (case
+  insensitive, searched in OBJECT), or add a second object with its own `label`
+  to a list; no code change is needed (section 5.13). Test the pattern against
+  real headers first, because a loose pattern silently drops science frames
+  whose OBJECT happens to match. Record the decision like an ignored keyword.
+  Rows already ingested are not removed (section 9.8).
 
 ### 11.4 Change a datatype or a constraint
 
@@ -1518,17 +1638,18 @@ deployment, and follow section 9.9. The ingestion never creates a schema.
 | L-03 | The services run from the working tree, on whatever branch is checked out, with uncommitted edits (section 9.9) | unit `WorkingDirectory`; `get_git_branch` |
 | L-04 | The watcher scans one active directory per root (flat layout) or per channel (nested layout): the `YYYYMMDD` directory with the newest directory modification time. Two nights modified within one poll interval, or a late file in an older night whose directory time is not the newest, can be missed | `file_watcher.py:_find_latest_directory`, `_find_active_directories` |
 | L-05 | New files are recognised by file modification time against the checkpoint; a file copied with its old modification time after the checkpoint passed is not seen | `file_watcher.py:get_new_files` |
-| L-06 | Rejected files and failed insertions are not retried by the service: the checkpoint has passed them. They are found by the daily report and recovered by a backfill | `observation_manager.py:main`, `FileWatcher` |
+| L-06 | Rejected files and failed insertions are not retried by the service: the checkpoint has passed them. They are found by the daily report and recovered by a backfill. Files excluded by rule (section 5.13) are not retried either, by design | `observation_manager.py:main`, `FileWatcher` |
 | L-07 | `raw_path` identity: the same file seen under another path is a new row | section 4.7 |
 | L-08 | Python 3.12 or later is required by the source although `pyproject.toml` declares 3.10 | section 1.3 |
 | L-09 | No generic schema migration: new columns and type changes need an explicit migration per schema (sections 4.5, 11.2). A drift between a model type and its column goes unnoticed: the integer `CCDTEMP` columns rounded fractional temperatures until `sync_schema` retyped them (commit `e09a764`, section 4.6); no other drift has a step | `model.py:sync_schema`, `_sync_ccdtemp` |
 | L-10 | `echarpe.json` and `iagpol.json` are not generated from CSV, use the old vocabulary and have placeholder defaults; `iagpol` has no table class; `robocam`, `echarpe` and `iagpol` have no deployed service | section 4.9 |
-| L-11 | The batch-level failed-files log lists every path of the batch, not only the failed ones | `observation_manager.py:main` |
+| L-11 | The batch-level failed-files log lists every path of the batch, not only the failed ones (the files excluded by rule are left out) | `observation_manager.py:main` |
 | L-12 | The test mode exits with status 0 whatever the outcome | `observation_manager.py:main` |
 | L-13 | The empty channel directory `win_sparc4acs5` of the SPARC4 mount appears as "No folder" in every report; `--check-db` of the observation manager is a stub that only logs an error | `ingest_report.py:build_report`; `observation_manager.py:main` |
 | L-14 | A float written to an integer column is truncated silently (`int(3.7)` is 3); a model bound typo removes a constraint with only a WARNING | sections 5.5, 5.6 |
 | L-15 | The issue log and the reports are not rotated | section 7.1 |
 | L-16 | The unit passes `--db_schema dev` but the value of the configuration file wins; changing only the unit does not change the target schema | `ObservationManager.__init__` |
+| L-17 | The exclusion rule is not retroactive: it does not delete rows already ingested. The 4274 focus rows and 2649 test rows of `dev` were removed on 2026-12-11 by separate decisions, after CSV backups; rows that match a rule in another schema, or a rule added later, stay until removed the same way (section 9.8) | section 5.13 |
 
 ### 12.1 Not verified for this issue
 
@@ -1548,6 +1669,12 @@ deployment, and follow section 9.9. The ingestion never creates a schema.
   subject of the Cam1 sibling documents.
 - The systemd transient-unit template of section 9.6 is the site pattern
   adapted to this program; it was not executed.
+- The exclusion rule of section 5.13 was tested on 2026-12-11 on a copy of the
+  working tree, with the raw files of the nights 20261007 and 20261008 read only
+  and insertion replaced by a stub (no row was written to any schema), and the
+  report on the night 20261208 against the empty schema `public`. The service
+  units, the e-mail and `retry_missing` on a real missing-files log were not
+  run with the rule.
 
 ## 13. References
 
@@ -1580,6 +1707,7 @@ deployment, and follow section 9.9. The ingestion never creates a schema.
 | Collector | `DataCollector`, the component that reads headers and validates them |
 | Digest | The single daily e-mail that summarises all instruments |
 | DXU | The LNA header standard family named in the standard file `20260903_ROBOPD_STD_LNA-DXU-Header-Standards_v01.xlsx` |
+| Excluded file | A file kept out of the database on purpose by an `exclude` rule; not a rejection, not a failure, not "missing" (section 5.13) |
 | Fallback | The three-way rule applied to an unusable value: default, NULL or refusal (section 5.2) |
 | Ignored keyword | A header card outside the model, named in `ignored_keywords`, dropped without a WARNING (section 5.10) |
 | Issue log | The JSON Lines files `~/logs/ingest_issues/<instrument>_<night>.jsonl` |

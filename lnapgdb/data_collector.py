@@ -12,7 +12,8 @@ import logging
 import datetime
 import json
 import re
-from concurrent.futures import ProcessPoolExecutor
+import warnings
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from functools import partial
 
 import pandas as pd
@@ -219,6 +220,108 @@ def resolve_ignored_keywords(config):
     return {name.lower(): {str(k).upper() for k in inst['ignored_keywords']}
             for name, inst in ((config or {}).get('instruments') or {}).items()
             if inst.get('ignored_keywords')}
+
+
+def resolve_exclusion_rules(config):
+    """
+    {instrument (lower case): [rule, ...]} from the "exclude" entry of each
+    instrument's config entry: files matching a rule are kept out of the
+    database on purpose (see exclusion_reason()). The entry is one object or
+    a list of objects, each with:
+      "obstype"         list of OBSTYPE values, compared upper-cased;
+      "object_patterns" list of regular expressions, searched
+                        case-insensitively in OBJECT;
+      "label"           optional text naming the rule in the log message
+                        (default 'excluded frame').
+    A rule is {'label', 'obstype' (set), 'patterns' (compiled)}. An invalid
+    pattern is ignored with a WARNING; a rule left with neither OBSTYPE
+    values nor patterns is dropped. Instruments without a rule are absent.
+    """
+    rules = {}
+    for name, inst in ((config or {}).get('instruments') or {}).items():
+        spec = inst.get('exclude')
+        if not spec:
+            continue
+        compiled = []
+        for item in ([spec] if isinstance(spec, dict) else list(spec)):
+            if not isinstance(item, dict):
+                logger.warning(
+                    f"Exclusion rule of '{name}' ignored: '{item}' is not an "
+                    "object.")
+                continue
+            patterns = []
+            for pattern in item.get('object_patterns') or []:
+                try:
+                    patterns.append(re.compile(str(pattern), re.IGNORECASE))
+                except re.error as e:
+                    logger.warning(
+                        f"Exclusion rule of '{name}': object pattern "
+                        f"'{pattern}' ignored ({e}).")
+            obstype = {str(o).strip().upper()
+                       for o in item.get('obstype') or [] if str(o).strip()}
+            if obstype or patterns:
+                compiled.append({
+                    'label': str(item.get('label') or 'excluded frame'),
+                    'obstype': obstype,
+                    'patterns': patterns})
+        if compiled:
+            rules[name.lower()] = compiled
+    return rules
+
+
+def exclusion_reason(header, instrument, exclusion_rules):
+    """
+    Why the file with this `header` (anything with .get(), e.g. an astropy
+    header) of `instrument` (lower case) is kept out of the database, or None
+    when it is not. `exclusion_rules` is resolve_exclusion_rules(). A rule
+    matches when the OBSTYPE card (stripped, upper-cased) is one of its
+    "obstype" values or the OBJECT card matches one of its "object_patterns";
+    the reason is '<label> (OBSTYPE <value>)' or
+    "<label> (OBJECT '<value>' matches '<pattern>')".
+    """
+    rules = (exclusion_rules or {}).get(instrument)
+    if not rules:
+        return None
+    obstype = str(header.get('OBSTYPE') or '').strip().upper()
+    obj = str(header.get('OBJECT') or '').strip()
+    for rule in rules:
+        if obstype and obstype in rule['obstype']:
+            return f"{rule['label']} (OBSTYPE {obstype})"
+        if obj:
+            for pattern in rule['patterns']:
+                if pattern.search(obj):
+                    return (f"{rule['label']} (OBJECT '{obj}' matches "
+                            f"'{pattern.pattern}')")
+    return None
+
+
+def find_excluded(files, exclusion_rules, workers=8):
+    """
+    {file: reason} for the `files` whose header matches an exclusion rule
+    (see exclusion_reason()), the instrument being the header's INSTRUME. Used
+    by the tools that look at files on disk that are not in the database
+    (database_checker, ingest_report), to tell the excluded from the missing.
+
+    Reads the primary header only, without checksum, on `workers` threads. A
+    file whose header cannot be read is not excluded (ingestion rejects it).
+    Returns {} at once when no rule is configured.
+    """
+    if not exclusion_rules or not files:
+        return {}
+
+    def check(path):
+        try:
+            header = fits.getheader(path, 0)
+            instrument = str(header.get('INSTRUME') or '').strip().lower()
+            return path, exclusion_reason(header, instrument, exclusion_rules)
+        except Exception:
+            return path, None
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            return {path: reason for path, reason
+                    in pool.map(check, list(files)) if reason}
 
 
 _KEY_PREFIX_RE = re.compile(r"Key '([^']*)'")
@@ -633,7 +736,8 @@ class DataCollector:
             night_folder_roots=None,
             expected_instrument=None,
             legacy_instruments=None,
-            ignored_keywords=None
+            ignored_keywords=None,
+            exclusion_rules=None
     ):
         """
         Process a single FITS file: extract header, validate, and return data.
@@ -660,6 +764,14 @@ class DataCollector:
         resolve_ignored_keywords()) lists, per instrument, header keys that
         are left out of the check: outside the model they are ignored at
         DEBUG, whatever the instrument's legacy flag.
+
+        `exclusion_rules` ({instrument: [rule, ...]}, see
+        resolve_exclusion_rules()) lists, per instrument, the files kept out
+        of the database on purpose (see exclusion_reason()). Right after the
+        instrument checks, a matching file is logged at WARNING with the
+        reason and returned as {'excluded': True, 'reason': ...}: no row, no
+        'error' key, so it is neither a rejection nor a failure. When None,
+        nothing is excluded.
 
         Every returned dict carries 'issues': the WARNING/ERROR/CRITICAL
         messages emitted while processing this file, as {'level', 'message'}
@@ -710,6 +822,22 @@ class DataCollector:
                 'error': True,
                 'file': file,
                 'instrument_name': expected_instrument,
+                'issues': recorder.issues
+            }
+
+        reason = exclusion_reason(header, instrument, exclusion_rules)
+        if reason:
+            # NOTE: logged on the wrapped logger, not on the recorder: an
+            # excluded file is not an issue, so it must not reach the
+            # aggregates of the issue log nor the rejected files.
+            recorder._logger.warning(
+                f"File '{file}' excluded from ingestion: {reason}",
+                stacklevel=2)
+            return {
+                'excluded': True,
+                'file': file,
+                'instrument_name': instrument,
+                'reason': reason,
                 'issues': recorder.issues
             }
 
@@ -810,7 +938,8 @@ class DataCollector:
                          legacy_instruments=resolve_legacy_instruments(
                              self.config),
                          ignored_keywords=resolve_ignored_keywords(
-                             self.config))
+                             self.config),
+                         exclusion_rules=resolve_exclusion_rules(self.config))
 
         if self.debug or len(new_fits_files) < self.nprocs or self.nprocs <= 1:
             self.logger.warning(
@@ -833,16 +962,25 @@ class DataCollector:
             {
                 'file': d['file'],
                 'instrument': d.get('instrument_name'),
-                'valid': not d.get('error'),
+                'valid': not d.get('error') and not d.get('excluded'),
+                'excluded': bool(d.get('excluded')),
+                'reason': d.get('reason', ''),
                 'issues': d.get('issues', []),
             }
             for d in data if d
         ]
 
-        # NOTE: Save the filenames that failed validation for later review
-        valid_data = [d for d in data if d and not d.get('error')]
+        # NOTE: Save the filenames that failed validation for later review.
+        # Excluded files (see exclusion_reason()) are neither valid nor failed.
+        valid_data = [d for d in data
+                      if d and not d.get('error') and not d.get('excluded')]
         failed_data = [d for d in data if d and d.get('error')]
+        excluded_data = [d for d in data if d and d.get('excluded')]
         self.logger.info(f"Successfully processed {len(valid_data)} files.")
+        if excluded_data:
+            self.logger.info(
+                f"Excluded {len(excluded_data)} file(s) from ingestion by "
+                "the exclusion rules of the configuration (not failures).")
 
         failed_dirs = {}
         if self.config:
@@ -909,6 +1047,17 @@ class DataCollector:
         instrument_df = pd.DataFrame([d['instrument'] for d in valid_data])
 
         return primary_df, instrument_df
+
+    def outcome_counts(self):
+        """
+        {'valid', 'rejected', 'excluded'}: how many files of the last
+        collect_data() call fall in each category (see last_results).
+        """
+        results = self.last_results
+        excluded = sum(1 for r in results if r.get('excluded'))
+        valid = sum(1 for r in results if r['valid'])
+        return {'valid': valid, 'excluded': excluded,
+                'rejected': len(results) - valid - excluded}
 
     @staticmethod
     def dms_to_decimal(dms_str):

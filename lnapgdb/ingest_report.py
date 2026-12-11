@@ -22,6 +22,12 @@ NOTE: an instrument with "legacy": true in its config entry only has its
 data-model keywords tracked; header keywords outside the model are never
 reported and never make it ATTENTION.
 
+NOTE: files that an exclusion rule of the instrument's config entry ("exclude")
+keeps out of the database on purpose are their own category: they are not
+"missing", not failures and never make an instrument ATTENTION. They come from
+the 'excluded' records of the issue log and, for the files not in the log, from
+a header check of the files on disk that are not in the database.
+
 Status of an instrument: OK, ATTENTION, NO DATA (nothing on disk, no issue log
 and nothing flagged for the night) or ERROR (report could not be built).
 
@@ -57,7 +63,8 @@ try:
     from .log_utils import get_log_dir, ensure_not_root
     from .insertdb import InsertDB
     from .file_watcher import resolve_instrument_directories
-    from .data_collector import DataCollector, check_night_folder
+    from .data_collector import (DataCollector, check_night_folder,
+                                 resolve_exclusion_rules, find_excluded)
 except ImportError:
     # Allow running this file directly without the package having been
     # installed, by putting the repo root on sys.path and importing lnapgdb
@@ -66,7 +73,8 @@ except ImportError:
     from lnapgdb.log_utils import get_log_dir, ensure_not_root
     from lnapgdb.insertdb import InsertDB
     from lnapgdb.file_watcher import resolve_instrument_directories
-    from lnapgdb.data_collector import DataCollector, check_night_folder
+    from lnapgdb.data_collector import (DataCollector, check_night_folder,
+                                        resolve_exclusion_rules, find_excluded)
 
 
 FITS_EXTENSIONS = {'.fits', '.fit', '.fts'}
@@ -696,11 +704,14 @@ def build_report(config, root_dir, night, instrument, schema, now):
     aggregates = merge_aggregates(records)
     rejected = {}
     insert_failed = {}
+    excluded_log = {}
     for r in records:
         if r.get('type') == 'rejected':
             rejected[os.path.normpath(os.path.abspath(str(r['file'])))] = r
         elif r.get('type') == 'insert_failed':
             insert_failed[os.path.normpath(os.path.abspath(str(r['file'])))] = r
+        elif r.get('type') == 'excluded':
+            excluded_log[os.path.normpath(os.path.abspath(str(r['file'])))] = r
     batches = [r for r in records if r.get('type') == 'batch']
 
     # ---- completeness ---------------------------------------------------
@@ -713,6 +724,25 @@ def build_report(config, root_dir, night, instrument, schema, now):
     else:
         in_db, missing, db_only, duplicates = set(), [], [], 0
     n_in_db = len(in_db)
+
+    # NOTE: a file on disk and not in the database that an exclusion rule keeps
+    # out of it is not missing: it is its own category. The ingestion's own
+    # record (issue log) is taken first; the files it does not cover (never
+    # attempted, e.g. a night not ingested yet) are checked by their header
+    # with the same rule. Files rejected or that failed at insertion are
+    # never excluded ones.
+    excluded = {p: (excluded_log[p].get('reason', ''), 'issue log')
+                for p in missing if p in excluded_log}
+    exclusion_rules = resolve_exclusion_rules(config)
+    if exclusion_rules.get(instrument):
+        candidates = [p for p in missing
+                      if p not in excluded and p not in rejected
+                      and p not in insert_failed]
+        for p, reason in find_excluded(
+                candidates, {instrument: exclusion_rules[instrument]}).items():
+            excluded[p] = (reason, 'header check')
+    missing = [p for p in missing if p not in excluded]
+    n_excluded = len(excluded)
 
     unresolved_rejected = ({p: r for p, r in rejected.items()
                             if db_set is None
@@ -810,7 +840,8 @@ def build_report(config, root_dir, night, instrument, schema, now):
     if db_set is None:
         subject_tail = f"database query failed ({n_disk} files on disk)"
     else:
-        subject_tail = f"{n_in_db}/{n_disk} ingested, {n_failed} failed"
+        subject_tail = (f"{n_in_db}/{n_disk} ingested, {n_failed} failed"
+                        + (f", {n_excluded} excluded" if n_excluded else ''))
     subject = f"[lnapgdb][{display}][{schema}] {night} {status}: {subject_tail}"
 
     # ---- sections -------------------------------------------------------
@@ -825,6 +856,10 @@ def build_report(config, root_dir, night, instrument, schema, now):
          f"{n_disk} files on disk; database state unknown."),
         f"Status: {status}" + (f" ({'; '.join(attention)})" if attention else '.'),
     ]
+    if n_excluded:
+        summary.append(f"{n_excluded} file(s) on disk are excluded from "
+                       "ingestion by the exclusion rules of the instrument: "
+                       "not missing, not failures.")
     if moved:
         summary.append(f"{len(moved)} of the files in the database are "
                        "recorded under a different path than where they are "
@@ -850,6 +885,7 @@ def build_report(config, root_dir, night, instrument, schema, now):
     else:
         rows = [[b.get('ts', ''), b.get('mode', ''), b.get('night', ''),
                  b.get('collected', 0), b.get('valid', 0), b.get('rejected', 0),
+                 b.get('excluded', 0),
                  b.get('inserted', 0), b.get('insert_failed', 0)]
                 for b in sorted(batches, key=lambda b: b.get('ts', ''))]
         lines = []
@@ -859,31 +895,36 @@ def build_report(config, root_dir, night, instrument, schema, now):
         sections.append(section(
             'Ingestion activity', lines=lines,
             headers=['time', 'mode', 'folder', 'collected', 'valid',
-                     'rejected', 'inserted', 'insert failed'],
+                     'rejected', 'excluded', 'inserted', 'insert failed'],
             rows=rows, empty='No batch records.'))
 
     # completeness
-    # groups: (channel, folder) -> [on disk, on disk and in db, db rows]
+    # groups: (channel, folder) ->
+    #   [on disk, on disk and in db, db rows, excluded by rule]
     groups = {}
     for p, (channel, folder) in disk_files.items():
-        g = groups.setdefault((channel, folder), [0, 0, 0])
+        g = groups.setdefault((channel, folder), [0, 0, 0, 0])
         g[0] += 1
         if p in in_db:
             g[1] += 1
             g[2] += 1
+        elif p in excluded:
+            g[3] += 1
     for p in db_only:
         parts = Path(rel(p)).parts
         folder = next((x for x in parts[:-1] if x in folder_names), parts[-2])
         channel = parts[0] if parts[0] != folder else ''
-        groups.setdefault((channel, folder), [0, 0, 0])[2] += 1
+        groups.setdefault((channel, folder), [0, 0, 0, 0])[2] += 1
     rows = []
-    for (channel, folder), (d, i, n_rows) in sorted(groups.items()):
+    for (channel, folder), (d, i, n_rows, x) in sorted(groups.items()):
         rows.append([channel or '.', folder, d,
                      n_rows if db_set is not None else '?',
-                     (d - i) if db_set is not None else '?'])
+                     x if db_set is not None else '?',
+                     (d - i - x) if db_set is not None else '?'])
     rows.append(['TOTAL', '', n_disk,
                  (len(db_set - stale_paths) + len(moved)
                   if db_set is not None else '?'),
+                 n_excluded if db_set is not None else '?',
                  len(missing) if db_set is not None else '?'])
     lines = []
     lacking = []
@@ -901,7 +942,7 @@ def build_report(config, root_dir, night, instrument, schema, now):
     sections.append(section('Completeness per channel (disk vs database)',
                             lines=lines,
                             headers=['channel', 'folder', 'on disk',
-                                     'in database', 'missing'],
+                                     'in database', 'excluded', 'missing'],
                             rows=rows))
 
     # misnamed folders
@@ -931,6 +972,23 @@ def build_report(config, root_dir, night, instrument, schema, now):
     sections.append(section('Files on disk not in the database', lines=lines,
                             headers=['file', 'reason'],
                             rows=miss_rows[:BODY_LIST_CAP], empty='None.'))
+
+    # excluded by rule
+    exc_rows = [[rel(p), excluded[p][0], excluded[p][1]]
+                for p in sorted(excluded)]
+    lines = []
+    if exc_rows:
+        lines.append("These files are kept out of the database on purpose by "
+                     "the exclusion rules of the instrument ('exclude' in "
+                     "the config): they are not missing and not failures, "
+                     "and are not in the CSV.")
+        if len(exc_rows) > BODY_LIST_CAP:
+            lines.append(f"Showing {BODY_LIST_CAP} of {len(exc_rows)}; "
+                         "the full list is in the issue log.")
+    sections.append(section('Files excluded from ingestion (by rule)',
+                            lines=lines,
+                            headers=['file', 'reason', 'found by'],
+                            rows=exc_rows[:BODY_LIST_CAP], empty='None.'))
 
     # moved
     moved_rows = [[rel(p), rel_db(moved[p])] for p in sorted(moved)]
@@ -1047,6 +1105,7 @@ def build_report(config, root_dir, night, instrument, schema, now):
                 'n_disk': n_disk,
                 'n_in_db': n_in_db if db_set is not None else None,
                 'n_missing': len(missing), 'n_failed': n_failed,
+                'n_excluded': n_excluded,
                 'n_moved': len(moved), 'n_misnamed_files': n_misnamed_files,
                 'n_unclassified': len(unclassified),
                 'attention': list(attention), 'has_log': activity['found']}}
@@ -1080,8 +1139,13 @@ def _digest_short(display, report):
         return f"{display} error"
     s = report['summary']
     in_db = '?' if s['n_in_db'] is None else s['n_in_db']
+    extra = []
+    if s['n_failed']:
+        extra.append(f"{s['n_failed']} failed")
+    if s['n_excluded']:
+        extra.append(f"{s['n_excluded']} excluded")
     return (f"{display} {in_db}/{s['n_disk']}"
-            + (f" ({s['n_failed']} failed)" if s['n_failed'] else ''))
+            + (f" ({', '.join(extra)})" if extra else ''))
 
 
 def build_digest(reports, errors, night, schema, now, config):
@@ -1117,18 +1181,19 @@ def build_digest(reports, errors, night, schema, now, config):
     rows = []
     for e in entries:
         if e['report'] is None:
-            rows.append([e['display'], 'ERROR', '-', '-', '-', '-', '-',
+            rows.append([e['display'], 'ERROR', '-', '-', '-', '-', '-', '-',
                          _short(e['message'])])
             continue
         s = e['report']['summary']
         rows.append([e['display'], e['status'], s['n_disk'],
                      '?' if s['n_in_db'] is None else s['n_in_db'],
-                     s['n_missing'], s['n_failed'], s['n_unclassified'],
+                     s['n_excluded'], s['n_missing'], s['n_failed'],
+                     s['n_unclassified'],
                      _short('; '.join(s['attention']))])
     sections = [section('Status by instrument',
                         headers=['instrument', 'status', 'on disk', 'ingested',
-                                 'missing', 'failed', 'unclassified keys',
-                                 'notes'],
+                                 'excluded', 'missing', 'failed',
+                                 'unclassified keys', 'notes'],
                         rows=rows)]
 
     for e in flagged:
@@ -1146,7 +1211,9 @@ def build_digest(reports, errors, night, schema, now, config):
         if e['status'] == 'OK':
             s = e['report']['summary']
             lines.append(f"{e['display']}: OK — {s['n_in_db']}/{s['n_disk']} "
-                         "files ingested.")
+                         "files ingested"
+                         + (f" ({s['n_excluded']} excluded by rule)."
+                            if s['n_excluded'] else '.'))
         else:
             lines.append(f"{e['display']}: no data for this night.")
     if lines:
@@ -1178,9 +1245,11 @@ def build_digest(reports, errors, night, schema, now, config):
     else:
         status = 'OK'
         ok = [e['report']['summary'] for e in entries if e['status'] == 'OK']
+        n_exc = sum(s['n_excluded'] for s in ok)
         subject = (f"{head} OK: {len(ok)} of {n} instrument(s) with data, "
                    f"{sum(s['n_in_db'] for s in ok)}/"
-                   f"{sum(s['n_disk'] for s in ok)} ingested")
+                   f"{sum(s['n_disk'] for s in ok)} ingested"
+                   + (f", {n_exc} excluded" if n_exc else ''))
 
     return {'subject': subject, 'status': status, 'sections': sections,
             'csv_rows': [], 'night': night, 'instrument': 'digest',

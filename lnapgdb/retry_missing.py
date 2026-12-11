@@ -9,7 +9,9 @@ re-extracted with DataCollector and inserted with InsertDB one file at a
 time, so a single bad file can never block the rest of the batch and every
 failure is captured with its own reason.
 
-Files that still fail after the retry are written back to the same
+Files that an exclusion rule of the configuration keeps out of the database
+(see data_collector.exclusion_reason) are logged, not retried and not counted
+as failures. Files that still fail after the retry are written back to the same
 missing-files log (so a following run only has to deal with what's actually
 still missing), with the reasons appended to a companion ``*.errors.log``
 file. Once every file has been ingested successfully, the missing-files log
@@ -136,6 +138,7 @@ def main():
     db_inserter = InsertDB(config=config, args=args, logger=logger)
 
     succeeded = []
+    excluded = []  # kept out of the database on purpose (exclusion rule)
     still_failed = []  # list of (filepath, reason)
 
     for filepath in files_to_process:
@@ -153,6 +156,13 @@ def main():
         except Exception as e:
             logger.error(f"Error collecting metadata for '{filepath}': {e}")
             still_failed.append((filepath, f"Metadata collection error: {e}"))
+            continue
+
+        if p_df.empty and collector.outcome_counts()['excluded']:
+            # NOTE: not a failure and not retried: an exclusion rule of the
+            # configuration keeps the file out of the database on purpose.
+            logger.info(f"Excluded from ingestion by rule, not retried: {filepath}")
+            excluded.append(filepath)
             continue
 
         if p_df.empty:
@@ -180,7 +190,8 @@ def main():
 
     logger.info(
         f"Retry finished. Re-ingested {len(succeeded)}/{len(files_to_process)} "
-        f"files. Still missing: {len(still_failed)}."
+        f"files. Excluded by rule: {len(excluded)}. "
+        f"Still missing: {len(still_failed)}."
     )
 
     # 4. Record the outcome so a future database_checker/retry_missing run
@@ -198,7 +209,8 @@ def main():
         resolved_log_name = f"{missing_log}.resolved"
         os.rename(missing_log, resolved_log_name)
         logger.info(
-            f"All files ingested. Renamed {missing_log} to {resolved_log_name}")
+            f"All files ingested or excluded by rule. Renamed {missing_log} "
+            f"to {resolved_log_name}")
 
 
 if __name__ == "__main__":

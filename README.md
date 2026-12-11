@@ -134,7 +134,9 @@ never mixed, even when they share a raw directory (e.g. `/mnt/sto01/bc060`
 holds BC060 telescope data). When watching, only that instrument's directory
 is monitored. Files whose `INSTRUME` header resolves to another instrument are
 rejected, logged as an error and reported, never inserted. An unknown
-instrument aborts the run with exit code 2.
+instrument aborts the run with exit code 2. Frames that the instrument's
+`exclude` rule keeps out of the database (SPARC4 focus and test frames) are neither
+inserted nor failures: see "Exclusion rules" below.
 
 ```bash
 python -m lnapgdb.observation_manager --instrument sparc4 --db_schema dev --test --test_images '/mnt/sparc4/*/20261208/*.fits' -n 16
@@ -253,6 +255,56 @@ present) is that date or the following one (OPD is UTC-3). Any other file is
 rejected with a CRITICAL message "is in a misnamed night folder" (recorded in
 the issue log as a rejected file, listed with the cause "misnamed night
 folder" in the report). Files outside the raw directory are not checked.
+
+#### Exclusion rules (frames kept out of the database)
+
+An instrument can have an `"exclude"` entry in `config/config.json` that keeps
+chosen frames out of the database on purpose. It is one object, or a list of
+objects, each with `"obstype"` (list of OBSTYPE values, compared upper-cased),
+`"object_patterns"` (list of regular expressions, searched case-insensitively
+in OBJECT) and an optional `"label"` that names the rule in the log. A file
+matches when its OBSTYPE is listed or its OBJECT matches a pattern. SPARC4 has
+two rules, focus frames and test frames:
+
+```json
+"exclude": [
+  {
+    "label": "focus frame",
+    "obstype": ["FOCUS"],
+    "object_patterns": ["foco|focus"]
+  },
+  {
+    "label": "test frame",
+    "object_patterns": ["test"]
+  }
+]
+```
+
+A matching file is not inserted and is logged at WARNING with the reason, for
+example `File '<path>' excluded from ingestion: focus frame (OBSTYPE FOCUS)`.
+It is not a failure: it is not written to `failed_fits.log` nor to
+`failed_files.log`, it is not a rejection and it never makes an instrument
+`ATTENTION`. Where totals are reported it is a category of its own:
+
+- the run summaries of `observation_manager` (service and `--test_images`) and
+  of the collector say how many files were excluded;
+- the issue log has one `excluded` record per file (with the reason) and an
+  `excluded` count in each `batch` record;
+- the daily report has an `excluded` column in the completeness table and in
+  the digest, a section "Files excluded from ingestion (by rule)" and, for the
+  files on disk that are not in the database, finds the excluded ones by the
+  issue log and, failing that, by their header, so they are never listed as
+  missing. They are not in the CSV.
+
+The watcher does not retry an excluded file (nor a rejected one): files are
+handed out once, by modification time. `lnapgdb-database-checker` does not list
+an excluded file as missing (it counts it apart) and `lnapgdb-retry-missing`
+does not retry it. To exclude more kinds of frame (test or centring frames, for
+example) add an OBSTYPE value or a pattern, or another object with its own
+`label` in a list, to `config/config.json`; no code change is needed. Rows
+ingested before a rule existed stay in the database. The dry-run command
+`lnapgdb-data-collector` does not read the configuration, so it applies no
+exclusion.
 
 Sending needs `credentials/smtp.json` (gitignored; never commit it). Without
 it, or if a key is missing, `--send` saves the report files, then fails with a

@@ -164,6 +164,23 @@ def night_from_path(path):
     return 'unknown'
 
 
+def without_excluded(files, collector):
+    """
+    `files` without those that `collector` (DataCollector, or None) kept out
+    of the database by an exclusion rule: they are not failures, so they never
+    go to the failed-files log.
+    """
+    excluded = {r['file'] for r in getattr(collector, 'last_results', [])
+                if r.get('excluded')}
+    return [f for f in files if f not in excluded]
+
+
+def excluded_note(collector):
+    """' N file(s) excluded by rule.' for a run summary, '' when none."""
+    n = collector.outcome_counts()['excluded'] if collector else 0
+    return f" {n} file(s) excluded by rule." if n else ''
+
+
 def record_ingest_issues(manager, mode, db_schema, collector,
                          inserter=None, insert_error=None):
     """
@@ -174,8 +191,11 @@ def record_ingest_issues(manager, mode, db_schema, collector,
     Per (instrument, night) present in the batch it writes one 'batch'
     summary, the AGGREGATED warning/error messages ('aggregate': keyed by
     level, message template and header key, with a count and a few sample
-    files/values) and one COMPLETE record per rejected file ('rejected') and
-    per file the database refused ('insert_failed').
+    files/values) and one COMPLETE record per rejected file ('rejected'),
+    per file the database refused ('insert_failed') and per file kept out of
+    the database by an exclusion rule ('excluded', with its reason). An
+    excluded file is neither rejected nor failed, and counts in 'excluded' of
+    the 'batch' summary.
 
     `collector` supplies DataCollector.last_results; `inserter` (InsertDB)
     supplies last_insert_failures, and is None when no insertion was attempted.
@@ -209,7 +229,9 @@ def record_ingest_issues(manager, mode, db_schema, collector,
             common = {'ts': ts, 'mode': mode, 'instrument': instrument,
                       'night': night}
             valid = [r for r in results if r['valid']]
-            rejected = [r for r in results if not r['valid']]
+            excluded = [r for r in results if r.get('excluded')]
+            rejected = [r for r in results
+                        if not r['valid'] and not r.get('excluded')]
 
             failed = []
             for r in valid:
@@ -225,7 +247,8 @@ def record_ingest_issues(manager, mode, db_schema, collector,
             records = [dict(common, type='batch', db_schema=db_schema,
                             collected=len(results), valid=len(valid),
                             rejected=len(rejected), inserted=inserted,
-                            insert_failed=len(failed))]
+                            insert_failed=len(failed),
+                            excluded=len(excluded))]
 
             aggregates = {}
             for r in results:
@@ -252,6 +275,9 @@ def record_ingest_issues(manager, mode, db_schema, collector,
             for file, reason in failed:
                 records.append(dict(common, type='insert_failed', file=file,
                                     reason=reason))
+            for r in excluded:
+                records.append(dict(common, type='excluded', file=r['file'],
+                                    reason=r.get('reason', '')))
 
             safe_instrument = re.sub(r'[^A-Za-z0-9_.-]', '_', instrument)
             with open(out_dir / f'{safe_instrument}_{night}.jsonl', 'a',
@@ -487,6 +513,7 @@ def main():
         observation_manager.logger.info(
             f"Processing {len(args.test_images)} test images using {
                 test_nprocs} process(es).")
+        data_collector = None
         try:
             data_collector = DataCollector(
                 fits_files=args.test_images,
@@ -505,12 +532,16 @@ def main():
                 "Data collection process finished.")
 
             if p_df.empty:
+                counts = data_collector.outcome_counts()
                 observation_manager.logger.warning(
-                    "No valid data collected from test images. Exiting.")
+                    "No valid data collected from test images "
+                    f"({counts['rejected']} rejected, "
+                    f"{counts['excluded']} excluded). Exiting.")
                 record_ingest_issues(
                     observation_manager, 'test', db_schema, data_collector)
                 observation_manager.write_failed_files(
-                    args.test_images, "Data collection returned empty dataframe")
+                    without_excluded(args.test_images, data_collector),
+                    "Data collection returned empty dataframe")
                 exit(0)
 
             try:
@@ -537,6 +568,7 @@ def main():
                 observation_manager.logger.info(
                     f"Successfully processed test images. Inserted records, failed on {
                         error_count} records."
+                    + excluded_note(data_collector)
                 )
             else:
                 observation_manager.logger.error(
@@ -544,13 +576,15 @@ def main():
                         error_count}"
                 )
                 observation_manager.write_failed_files(
-                    args.test_images, f"Database insertion failed on {error_count} records")
+                    without_excluded(args.test_images, data_collector),
+                    f"Database insertion failed on {error_count} records")
 
         except Exception as e:
             observation_manager.logger.error(
                 f'Error processing test images: {e}')
             observation_manager.write_failed_files(
-                args.test_images, f"Exception during processing: {e}")
+                without_excluded(args.test_images, data_collector),
+                f"Exception during processing: {e}")
         exit(0)
 
     if not watcher.directories:
@@ -629,12 +663,16 @@ def main():
                 continue
 
             if p_df.empty:
+                counts = data_collector.outcome_counts()
                 observation_manager.logger.warning(
-                    "No valid data collected from this batch. Skipping insertion.")
+                    "No valid data collected from this batch "
+                    f"({counts['rejected']} rejected, "
+                    f"{counts['excluded']} excluded). Skipping insertion.")
                 record_ingest_issues(
                     observation_manager, 'service', db_schema, data_collector)
                 observation_manager.write_failed_files(
-                    new_images, "No valid metadata extracted")
+                    without_excluded(new_images, data_collector),
+                    "No valid metadata extracted")
                 continue
 
             try:
@@ -655,6 +693,7 @@ def main():
                     observation_manager.logger.info(
                         f"Successfully processed batch. Inserted records, failed on {
                             error_count} records."
+                        + excluded_note(data_collector)
                     )
                 else:
                     observation_manager.logger.error(
@@ -662,7 +701,8 @@ def main():
                             error_count}"
                     )
                     observation_manager.write_failed_files(
-                        new_images, f"Batch DB insertion failed on {error_count} records")
+                        without_excluded(new_images, data_collector),
+                        f"Batch DB insertion failed on {error_count} records")
 
             except Exception as e:
                 observation_manager.logger.error(
@@ -671,7 +711,8 @@ def main():
                     observation_manager, 'service', db_schema, data_collector,
                     insert_error=e)
                 observation_manager.write_failed_files(
-                    new_images, f"Insertion exception: {e}")
+                    without_excluded(new_images, data_collector),
+                    f"Insertion exception: {e}")
                 continue
 
     except KeyboardInterrupt:
