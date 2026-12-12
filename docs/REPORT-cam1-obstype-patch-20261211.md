@@ -235,20 +235,16 @@ patched files as new. The sync treats `EXCLUDED` as already processed, so it
 should not copy the excluded frames again when it re-walks the last three
 nights.
 
-## Backups kept
+## Backups
 
-- `/ssdsto1/data/mnt/obstype_patch/backup/`:
-  - `primary_table_excluded_20261211_184438.csv` and
-    `cam1_excluded_20261211_184438.csv` (the 1,177 deleted rows);
-  - `pipeline_state_20261211_184438.db` (the state database before the
-    deletion).
-- `/ssdsto1/data/mnt/sparc4_focus_backup_20261211/` and
-  `/ssdsto1/data/mnt/sparc4_test_backup_20261211/`: the 4,274 SPARC4 focus
-  rows and 2,649 SPARC4 test rows deleted the same day (see
-  `docs/REPORT-instrument-usage-20261211.md`).
+Before each deletion, the deleted rows were backed up as CSV:
+- the 1,177 Cam1 rows, together with a copy of the state database;
+- the 4,274 SPARC4 focus rows and the 2,649 SPARC4 test rows deleted the same
+  day (see `docs/REPORT-instrument-usage-20261211.md`).
 
-They are kept until the user confirms they can go. The 1,177 deleted Cam1
-copies can be made again from `/mnt/bc060` if they are ever needed.
+The user had the backups deleted on 2026-12-11, after the checks above. The
+1,177 deleted Cam1 frames can still be synced again from `/mnt/bc060`. The
+SPARC4 frames can be read again from their raw files.
 
 ## Caveats
 
