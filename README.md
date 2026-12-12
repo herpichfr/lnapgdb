@@ -37,6 +37,7 @@ lnapgdb/
 ├── lnapgdb/         # installable Python package (was "src/")
 ├── models/
 ├── resources/
+├── tests/          # pytest suite (no database or network)
 ├── venv/
 ├── LICENSE
 ├── pyproject.toml
@@ -335,6 +336,21 @@ systemctl --user daemon-reload
 systemctl --user enable --now lnapgdb-ingest-report.timer
 systemctl --user list-timers lnapgdb-ingest-report.timer
 ```
+
+### Tests
+
+```bash
+pip install -e '.[test]'
+python -m pytest
+```
+
+The suite in `tests/` needs no database, network or `/mnt` access: a fixture
+makes any socket connection fail the test. It covers:
+- the validation rules of `DataCollector.validate_data`;
+- that every model JSON parses, and that each one with a CSV is regenerated
+  byte for byte by `resources/build_json_tables.py`;
+- the exclusion rules of `config/config.json`;
+- an end-to-end `process_file` run on `data/20260218_s4c1_000016.fits`.
 
 ---
 

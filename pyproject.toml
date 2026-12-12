@@ -17,6 +17,9 @@ dependencies = [
     "pandas>=2.0",
 ]
 
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
 [project.scripts]
 lnapgdb-observation-manager = "lnapgdb.observation_manager:main"
 lnapgdb-data-collector = "lnapgdb.data_collector:main"
@@ -28,3 +31,7 @@ lnapgdb-ingest-report = "lnapgdb.ingest_report:main"
 
 [tool.setuptools]
 packages = ["lnapgdb"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
