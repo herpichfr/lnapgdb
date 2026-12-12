@@ -202,6 +202,11 @@ the first regular night).
 - SPARC4 test frames (OBJECT containing `test`) are excluded from ingestion
   too. The 2,649 such rows in `dev` were deleted on 2026-12-11; `dev` now
   holds 231,644 SPARC4 rows. They were already counted as dropped.
+- The SPARC4 night 20260916 (519 files, before the period of this report) was
+  ingested on 2026-12-11 at 22:24 in the transient unit
+  `lnapgdb-sparc4-20260916`. 236 files were ingested. The other 283 were
+  excluded as test frames: all have the same OBJECT, ending in "test". There
+  were 0 ERROR and 0 CRITICAL records. `dev` now holds 231,880 SPARC4 rows.
 
 ## Caveats
 
