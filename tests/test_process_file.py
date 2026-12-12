@@ -57,3 +57,11 @@ def test_real_sparc4_file_is_excluded_by_the_test_frame_rule(config):
     assert not outcome.get('error')
     assert 'primary' not in outcome
     assert outcome['reason'].startswith('test frame (')
+
+
+def test_process_file_without_a_model_cache(result):
+    """instrument_models_cache defaults to None and then behaves like an empty cache."""
+    outcome = DataCollector.process_file(str(SPARC4_FILE))
+    assert not outcome.get('error')
+    assert outcome['primary'] == result['primary']
+    assert outcome['instrument'] == result['instrument']

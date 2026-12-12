@@ -773,10 +773,18 @@ class DataCollector:
         'error' key, so it is neither a rejection nor a failure. When None,
         nothing is excluded.
 
+        `instrument_models_cache` ({instrument: model}) is filled with each
+        instrument model the first time it is loaded, so callers that pass
+        the same dict avoid reloading it. When None, a fresh cache is used
+        for this call only.
+
         Every returned dict carries 'issues': the WARNING/ERROR/CRITICAL
         messages emitted while processing this file, as {'level', 'message'}
         dicts (see _IssueRecorder).
         """
+
+        if instrument_models_cache is None:
+            instrument_models_cache = {}
 
         recorder = _IssueRecorder(logger)
         logger = recorder
