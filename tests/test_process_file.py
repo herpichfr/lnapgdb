@@ -48,15 +48,14 @@ def test_real_sparc4_file_has_no_null_values(result):
     assert result['primary']['UTDATE'] == '2026-02-19'
 
 
-def test_real_sparc4_file_is_excluded_by_the_test_frame_rule(config):
-    """Its OBJECT is 'Test OBJECT', so with the configured rules it is excluded, not ingested."""
+def test_real_sparc4_file_is_ingested_with_the_configured_rules(config):
+    """Its OBJECT is 'Test'; OBJECT no longer excludes a frame, so it is ingested."""
     outcome = DataCollector.process_file(
         str(SPARC4_FILE), instrument_models_cache={},
         exclusion_rules=resolve_exclusion_rules(config))
-    assert outcome['excluded'] is True
+    assert not outcome.get('excluded')
     assert not outcome.get('error')
-    assert 'primary' not in outcome
-    assert outcome['reason'].startswith('test frame (')
+    assert outcome['primary']['OBJECT'] == 'Test'
 
 
 def test_process_file_without_a_model_cache(result):

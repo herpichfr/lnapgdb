@@ -110,7 +110,11 @@ editable install.
 
 - `primary_table` carries two derived, indexed columns in addition to the
   raw `RA`/`DEC` header strings: `ra_deg` and `dec_deg`, decimal degrees
-  (double precision), populated automatically during collection. On a
+  (double precision), populated automatically during collection. `RA` and
+  `DEC` always keep the header text; `ra_deg`/`dec_deg` are NULL only when the
+  value is void or cannot be parsed. A header 0/0 (`00:00:00`/`00:00:00`,
+  `+00:00:00` or `-00:00:00`) is conformant, since the telescope can point
+  there, and is stored as 0.0/0.0. On a
   schema created fresh with `lnapgdb-build-model` they are already present.
   On an existing schema, run the one-time migration instead:
 
@@ -135,9 +139,9 @@ never mixed, even when they share a raw directory (e.g. `/mnt/sto01/bc060`
 holds BC060 telescope data). When watching, only that instrument's directory
 is monitored. Files whose `INSTRUME` header resolves to another instrument are
 rejected, logged as an error and reported, never inserted. An unknown
-instrument aborts the run with exit code 2. Frames that the instrument's
-`exclude` rule keeps out of the database (SPARC4 focus and test frames) are neither
-inserted nor failures: see "Exclusion rules" below.
+instrument aborts the run with exit code 2. Frames that an instrument's
+`exclude` rule keeps out of the database are neither inserted nor failures
+(no instrument has one at present): see "Exclusion rules" below.
 
 ```bash
 python -m lnapgdb.observation_manager --instrument sparc4 --db_schema dev --test --test_images '/mnt/sparc4/*/20261208/*.fits' -n 16
@@ -261,24 +265,18 @@ folder" in the report). Files outside the raw directory are not checked.
 
 An instrument can have an `"exclude"` entry in `config/config.json` that keeps
 chosen frames out of the database on purpose. It is one object, or a list of
-objects, each with `"obstype"` (list of OBSTYPE values, compared upper-cased),
-`"object_patterns"` (list of regular expressions, searched case-insensitively
-in OBJECT) and an optional `"label"` that names the rule in the log. A file
-matches when its OBSTYPE is listed or its OBJECT matches a pattern. SPARC4 has
-two rules, focus frames and test frames:
+objects, each with `"obstype"` (list of OBSTYPE values, compared upper-cased)
+and an optional `"label"` that names the rule in the log. A file matches when
+its OBSTYPE is listed. OBJECT is never used to classify or exclude a frame:
+an `"object_patterns"` key is ignored with a WARNING.
+
+No instrument has rules at present. SPARC4 ingests every frame in a correctly
+named night folder, focus and test frames included. The Cam1 frames that must
+stay out (test, calagem, focus) are never copied to the synced directory by
+the legacy sync, so they never reach ingestion. A rule would look like this:
 
 ```json
-"exclude": [
-  {
-    "label": "focus frame",
-    "obstype": ["FOCUS"],
-    "object_patterns": ["foco|focus"]
-  },
-  {
-    "label": "test frame",
-    "object_patterns": ["test"]
-  }
-]
+"exclude": {"label": "focus frame", "obstype": ["FOCUS"]}
 ```
 
 A matching file is not inserted and is logged at WARNING with the reason, for

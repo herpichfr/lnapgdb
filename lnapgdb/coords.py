@@ -105,7 +105,10 @@ def _to_degrees(value, is_ra, clamp=True):
     elif clamp and (degrees < -90.0 or degrees > 90.0):
         return None
 
-    return degrees
+    # NOTE: '-00:00:00' parses to -0.0; adding 0.0 stores it as 0.0. A
+    # header 0/0 is a conformant position (the telescope can point there)
+    # and is kept as 0.0/0.0, never turned into NULL.
+    return degrees + 0.0
 
 
 def ra_to_degrees(value):

@@ -229,13 +229,12 @@ def resolve_exclusion_rules(config):
     database on purpose (see exclusion_reason()). The entry is one object or
     a list of objects, each with:
       "obstype"         list of OBSTYPE values, compared upper-cased;
-      "object_patterns" list of regular expressions, searched
-                        case-insensitively in OBJECT;
       "label"           optional text naming the rule in the log message
                         (default 'excluded frame').
-    A rule is {'label', 'obstype' (set), 'patterns' (compiled)}. An invalid
-    pattern is ignored with a WARNING; a rule left with neither OBSTYPE
-    values nor patterns is dropped. Instruments without a rule are absent.
+    OBJECT is never used to exclude a frame: an "object_patterns" key is
+    ignored with a WARNING. A rule is {'label', 'obstype' (set)}; a rule
+    without OBSTYPE values is dropped. Instruments without a rule are
+    absent. No instrument has rules at present.
     """
     rules = {}
     for name, inst in ((config or {}).get('instruments') or {}).items():
@@ -249,21 +248,16 @@ def resolve_exclusion_rules(config):
                     f"Exclusion rule of '{name}' ignored: '{item}' is not an "
                     "object.")
                 continue
-            patterns = []
-            for pattern in item.get('object_patterns') or []:
-                try:
-                    patterns.append(re.compile(str(pattern), re.IGNORECASE))
-                except re.error as e:
-                    logger.warning(
-                        f"Exclusion rule of '{name}': object pattern "
-                        f"'{pattern}' ignored ({e}).")
+            if item.get('object_patterns'):
+                logger.warning(
+                    f"Exclusion rule of '{name}': object_patterns ignored "
+                    "(OBJECT is not used to exclude frames).")
             obstype = {str(o).strip().upper()
                        for o in item.get('obstype') or [] if str(o).strip()}
-            if obstype or patterns:
+            if obstype:
                 compiled.append({
                     'label': str(item.get('label') or 'excluded frame'),
-                    'obstype': obstype,
-                    'patterns': patterns})
+                    'obstype': obstype})
         if compiled:
             rules[name.lower()] = compiled
     return rules
@@ -275,23 +269,16 @@ def exclusion_reason(header, instrument, exclusion_rules):
     header) of `instrument` (lower case) is kept out of the database, or None
     when it is not. `exclusion_rules` is resolve_exclusion_rules(). A rule
     matches when the OBSTYPE card (stripped, upper-cased) is one of its
-    "obstype" values or the OBJECT card matches one of its "object_patterns";
-    the reason is '<label> (OBSTYPE <value>)' or
-    "<label> (OBJECT '<value>' matches '<pattern>')".
+    "obstype" values; the reason is '<label> (OBSTYPE <value>)'. OBJECT is
+    not looked at.
     """
     rules = (exclusion_rules or {}).get(instrument)
     if not rules:
         return None
     obstype = str(header.get('OBSTYPE') or '').strip().upper()
-    obj = str(header.get('OBJECT') or '').strip()
     for rule in rules:
         if obstype and obstype in rule['obstype']:
             return f"{rule['label']} (OBSTYPE {obstype})"
-        if obj:
-            for pattern in rule['patterns']:
-                if pattern.search(obj):
-                    return (f"{rule['label']} (OBJECT '{obj}' matches "
-                            f"'{pattern.pattern}')")
     return None
 
 
