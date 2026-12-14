@@ -42,6 +42,14 @@
       "model_name": "cam2.json",
       "legacy": true
     },
+    "cam4": {
+      "name": "CAM4",
+      "description": "Photometric Camera #4 (ZE060)",
+      "raw_data_directory": "$ZE060_PATH",
+      "failed_directory": "$ZE060_FAILED_PATH",
+      "model_name": "cam4.json",
+      "legacy": true
+    },
     "robocam": {
       "name": "ROBOCAM",
       "description": "Simple Large FoV Camera for the ROBO43 telescope",
