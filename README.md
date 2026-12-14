@@ -240,10 +240,10 @@ header keywords outside the model are taken from a scan of the primary headers
 of the night's files (marked as such in the report), and the sections that only
 the issue log can fill say "Not available: no issue log for this night".
 
-An instrument with `"legacy": true` in `config/config.json` (CAM1 and all its
-variations) is made model-compatible by a separate sync pipeline that leaves
-the original legacy keywords in the header, so only its data-model keywords
-are tracked. Its header keywords outside the model are ignored silently at
+An instrument with `"legacy": true` in `config/config.json` (CAM1 and CAM2,
+with all their variations) is made model-compatible by a separate sync
+pipeline that leaves the original legacy keywords in the header, so only its
+data-model keywords are tracked. Its header keywords outside the model are ignored silently at
 ingestion (logged at DEBUG, never a WARNING, so they do not reach the issue
 log); in the report the two keyword sections are replaced by a single
 "Keywords outside the model" note and these keywords never make the instrument

@@ -49,7 +49,7 @@ except ImportError:
 def build_models(db_schema):
     """
     Build a fresh declarative Base and the PrimaryTable/Sparc4/Echarpe/
-    Robocam/Cam1 classes bound to the given schema. Each call creates its
+    Robocam/Cam1/Cam2 classes bound to the given schema. Each call creates its
     own Base, so calling this more than once (e.g. with different schemas)
     does not collide with a previous call's table/mapper registry.
     """
@@ -151,6 +151,17 @@ def build_models(db_schema):
             'polymorphic_identity': 'cam1'
         }
 
+    class Cam2(PrimaryTable):
+        __tablename__ = 'cam2'
+        __table_args__ = {'schema': db_schema}
+
+        id = Column(Integer, ForeignKey(f'{db_schema}.primary_table.id',
+                                        ondelete='CASCADE'), primary_key=True)
+
+        __mapper_args__ = {
+            'polymorphic_identity': 'cam2'
+        }
+
     return SimpleNamespace(
         Base=Base,
         PrimaryTable=PrimaryTable,
@@ -158,6 +169,7 @@ def build_models(db_schema):
         Echarpe=Echarpe,
         Robocam=Robocam,
         Cam1=Cam1,
+        Cam2=Cam2,
     )
 
 
@@ -559,7 +571,7 @@ def main():
 
     # Add columns from JSON files to each table class
     for table_class in [models.PrimaryTable, models.Sparc4, models.Echarpe,
-                        models.Robocam, models.Cam1]:
+                        models.Robocam, models.Cam1, models.Cam2]:
         add_columns_from_json(table_class)
         print(f"Added columns from JSON for table: {table_class.__tablename__}")
 
