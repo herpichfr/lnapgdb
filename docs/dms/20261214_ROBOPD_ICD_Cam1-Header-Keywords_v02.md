@@ -281,7 +281,7 @@ the sync; it never modifies, moves or deletes a raw file.
 | OBSERVER | The model OBSERVER is written blank. The raw text is kept in the card `OPER OBSERVER` |
 | OBSTYPE | Derived by the OBSTYPE rule set of the sync (`frame_type_rules.py`, keyed by INSTRUME and shared by Cam1, Cam2 and Cam4) from OBJECT, IMAGE and the file name; a frame that matches no rule is left blank. The 2026-12-10 statistics of section 4 predate this rule |
 | FILENAME | Raw sub-path plus raw file name, prefixed by the raw night directory (section 2.6) |
-| Sentinels | CCDTEMP -999 is written as NULL (a blank card) by the sync since 0a53488; before, it was written as -999 and became NULL only at ingestion through the range rule. TELFOCUS -9999999 is still written as a number and becomes NULL at ingestion through the range rule (section 6). The old site sentinel OBSLONG -99 no longer occurs because the site cards are written |
+| Sentinels | CCDTEMP -999 and a FILTER of the text `None` are written as NULL (a blank card) by the sync, CCDTEMP since 40922d2; before, it was written as -999 and became NULL only at ingestion through the range rule. TELFOCUS -9999999 is still written as a number and becomes NULL at ingestion through the range rule (section 6). The old site sentinel OBSLONG -99 no longer occurs because the site cards are written |
 | Blank EQUINOX | Frames taken without telescope-control data have blank EPOCH, RA and DEC, so EQUINOX is blank and the column is nullable |
 | Dropped files | 0-byte, unreadable or non-ASCII-named files are CORRUPT and not synced (section 2.5) |
 
@@ -582,7 +582,7 @@ Raw keywords and what becomes of them (counts from the 4,888 sampled raw files):
 | `DATE` | 4,888 | 0 | DATE | Kept; coerced to text |
 | `EXPTIME` | 4,888 | 0 | EXPTIME | Text with decimal comma converted to float (`1,50000` becomes 1.5) |
 | `EXPOSURE` | 4,888 | 0 | TEXPTIME | Synonym; text with decimal comma converted to float; used only because TEXPTIME is absent in raw |
-| `TEMP` | 4,888 | 0 | CCDTEMP | Synonym; text with decimal comma converted to float; -999 is written as NULL since 0a53488 (before that it was kept and nulled at ingestion) |
+| `TEMP` | 4,888 | 0 | CCDTEMP | Synonym; text with decimal comma converted to float; -999 is written as NULL since 40922d2 (before that it was kept and nulled at ingestion) |
 | `EMREALGN` | 4,888 | 0 | EMGAIN | Synonym; converted to integer |
 | `SERNO` | 4,888 | 0 | CCDSERN | Synonym; kept as text |
 | `FRMCNT` | 4,888 | 0 | NFRAMES | Synonym; converted to integer |
@@ -644,7 +644,7 @@ instrument.
 | V4 | Every keyword with `mandatory y` MUST be present as a card. A blank value counts as present. Mandatory keywords: NAXIS, NAXIS1, NAXIS2, PROPID, INSTRUME, OBSTYPE, FILENAME, DATE-OBS, RA, DEC, CHECKSUM, DATASUM (primary); INSTMODE, FILTER, DETECTOR (Cam1) | Refused ("mandatory ... missing from the header") |
 | V5 | A value that is blank, whitespace, undefined or absent is replaced by the declared default; without default it becomes NULL if the keyword is nullable; otherwise the file is refused | Refused only for a non-nullable keyword with no default |
 | V6 | Values MUST convert to the declared datatype: `string` text; `integer` through `int()`; `float` through `float()` (a decimal comma does not convert); `boolean` accepts T/F, true/false, 1/0, yes/no, any case | Warning and fallback of V5 |
-| V7 | `range:min,max` is inclusive; `inf` is allowed. A value outside the range is logged as ERROR and replaced as in V5 (NULL for the nullable keywords). Ranges: OBSLONG -180..180; OBSLAT -90..90; OBSALT 0..inf; TELFOCUS 0..inf; EXTTEMP -60..60; AIRMASS 1..inf; PRESSURE 0..inf; HUMIDITY 0..100; EMGAIN 0..inf; CCDTEMP -180..25; PLATESCL 0..inf | ERROR logged; NULL; this is how the TELFOCUS sentinel -9999999 ends as NULL; CCDTEMP -999 no longer reaches this rule on files synced by 0a53488 (section 3.2) |
+| V7 | `range:min,max` is inclusive; `inf` is allowed. A value outside the range is logged as ERROR and replaced as in V5 (NULL for the nullable keywords). Ranges: OBSLONG -180..180; OBSLAT -90..90; OBSALT 0..inf; TELFOCUS 0..inf; EXTTEMP -60..60; AIRMASS 1..inf; PRESSURE 0..inf; HUMIDITY 0..100; EMGAIN 0..inf; CCDTEMP -180..25; PLATESCL 0..inf | ERROR logged; NULL; this is how the TELFOCUS sentinel -9999999 ends as NULL; CCDTEMP -999 no longer reaches this rule on files synced by 40922d2 (section 3.2) |
 | V8 | An enumerated `allowed_values` list is compared after conversion and is case sensitive. OBSTYPE MUST be one of OBJECT, ZERO, FLAT, DARK, FOCUS, COMP | ERROR logged and NULL (OBSTYPE is nullable) |
 | V9 | OBSLAT and OBSLONG written as sexagesimal text are converted to decimal degrees (WARNING) when the result is inside the range | Warning only |
 | V10 | A keyword absent from the header that has a declared default gets the default (WARNING). Defaults: SIMPLE T, EXTEND T, PROPID UNKNOWN, ORIGIN LNA, PI-COI UNKNOWN | Warning only |

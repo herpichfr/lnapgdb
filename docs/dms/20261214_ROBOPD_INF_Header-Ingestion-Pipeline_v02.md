@@ -272,7 +272,8 @@ state database. The behaviours that matter for the ingestion are:
   calendar of the telescope (`PropID-BC060` or `PropID-ZE060`, and the matching
   principal-investigator column).
 - The raw `TEMP` value -999 (no stabilised reading) is written as `CCDTEMP`
-  NULL, for every telescope (`bc060_pipeline.py`, `SENTINELS`).
+  NULL, and a FILTER of the text `None` as `FILTER` NULL, for every telescope
+  (`bc060_pipeline.py`, `SENTINELS`).
 - The OBSTYPE rules are keyed by `INSTRUME`. Cam1, Cam2 and Cam4 share one
   rule set (`frame_type_rules.py`). The frames of the KEPLER KL4040 test
   detector are excluded by rule D1 and are not copied.

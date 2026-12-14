@@ -30,7 +30,7 @@ Cam1 ICD and not repeated here.
 
 | Version | Date | Author | Change description |
 |---|---|---|---|
-| 01 | 2026-12-14 | Herpich F. R. | Initial issue, draft. |
+| 01 | 2026-12-14 | Herpich F. R. | Initial issue, draft. Corrected the same day: FILTER is blank (not the text `None`) on 106 frames; DETECTOR kept as in the headers (user decision). |
 
 ### Versioning of this document
 
@@ -75,7 +75,7 @@ JSON entry without the flag is nullable.
 | `lnapgdb` software | Commit `e653235` on branch `dev` added the Cam2 data model for the ZE060 legacy frames |
 | `lna-legacy-data-sync` software | Commit `40922d2` on branch `main` for the initial ZE060 sync; commit `0a53488` for the corrupt-file list |
 | Models | `models/cam2.json` (19 keywords) is byte-identical to `models/cam1.json` and to `models/cam4.json`; `models/primary_table.json` (55 keywords) applies to every instrument |
-| Database | Schema `dev`, table `cam2`. No `cam2` ingestion run has been made (section 8, point 4) |
+| Database | Schema `dev`, table `cam2`. No `cam2` ingestion run has been made (section 8, point 2) |
 | Survey | The synced copies of 2026-12-14, taken after the initial ZE060 sync ended successfully. 27,706 raw files were classified by the sync: 7,982 synced, 19,719 excluded and 5 corrupt (section 2.2) |
 
 The survey is the whole population of Cam2 files found in the night folders
@@ -91,7 +91,7 @@ that population.
 | Instrument | Cam2, "Photometric Camera #2" (`config/config.json`, entry `cam2`, `legacy: true`, raw directory `$ZE060_PATH`). It is handled by the same rule set as Cam1 and Cam4 (the `lna-legacy-data-sync` rule table, `RULESET_INSTRUMENTS`) |
 | Telescope | Raw TELESCOP is `Zeiss` on all frames. The sync writes TELESCOP `ZE060` on all 7,982 synced copies and keeps the raw string in `TEL TELESCOP` |
 | INSTRUME | Raw INSTRUME takes four values: `Cam2+Ikon` (7,381 frames), `Cam2+Ikon29204` (292), `Cam2+Ikon 29204` (264) and `Cam2+Ixon` (45). The sync splits it at `+` and writes INSTRUME `Cam2` on every synced copy |
-| DETECTOR | Written by the sync from the INSTRUME token: `Ikon` (7,381), `Ikon29204` (292), `Ikon 29204` (264) and `Ixon` (45). The spelling of the head name is not unified (section 8, point 1) |
+| DETECTOR | Written by the sync from the INSTRUME token: `Ikon` (7,381), `Ikon29204` (292), `Ikon 29204` (264) and `Ixon` (45). The value is kept as the header gives it; it names the camera model (Ikon or Ixon), and the head is identified by CCDSERN (section 3) |
 | CCDSERN | Raw SERNO. Serial 23777 on 4,197 frames and serial 25397 on 3,184, both with DETECTOR `Ikon`; serial 29204 on 556 frames (292 with `Ikon29204` and 264 with `Ikon 29204`); serial 4335 on 45 frames with DETECTOR `Ixon` |
 | Detector heads | Three Ikon heads (serials 23777, 25397 and 29204) and one Ixon head (serial 4335). The Ixon head is also used by Cam1 |
 | Frame size | 2048 x 2048 on 7,936 frames; 1024 x 1024 on 11; 512 x 512 on 2; 128 x 128 on 32; 101 x 101 on 1 |
@@ -164,8 +164,10 @@ Cam1 ICD). The rule codes are those of the rule table of `frame_type_rules.py`:
 | ZERO | 569 | C1 (568) and F1 (1) |
 | DARK | 22 | C2 |
 
-The FILTER value `None` (106 frames, all ZERO frames of 20261119, 20261122,
-20261124, 20261126 and 20261127) is kept as text (section 8, point 2).
+FILTER is blank on 106 frames, all ZERO frames of 20261119, 20261122,
+20261124, 20261126 and 20261127; the sync writes it as NULL. A FILTER of the
+text `None` would also be written as NULL (sync sentinel); no Cam2 frame
+carries it.
 
 The `lnapgdb` model is `cam2`, with table `dev.cam2`. A dry validation of 430
 synced copies (20260722 and 20260724) with `process_file` and
@@ -191,8 +193,11 @@ rules. The differences found in the Cam2 files are:
 - The data include kinetics acquisitions. Eight kinetics frames, all of
   20260724, are three-dimensional cubes. Reduction of these cubes is out of
   scope of this ICD.
-- The DETECTOR names are not unified. The Ikon head of serial 29204 appears
-  under two spellings (section 8, point 1).
+- DETECTOR keeps the header text, which names the camera model, not the
+  head: more than one Ikon head is in use (serials 23777 and 25397 both give
+  `Ikon`), and the observers wrote serial 29204 both as `Ikon29204` and as
+  `Ikon 29204`. These spellings are not corrected. CCDSERN identifies the
+  head.
 
 ## 4. Instrument model keywords (`models/cam2.json`, 19)
 
@@ -204,7 +209,7 @@ on the synced copies (section 2). Blank means the card is blank or absent.
 | Keyword | Mand. | Nullable | Datatype | Raw source in Cam2 | Observed on the synced copies |
 |---|---|---|---|---|---|
 | `INSTMODE` | y | yes | string | Computed by the sync from INSTRUME (no POL token) | PHOTOMETRY (all 7,982); no raw INSTRUME value has a POL token |
-| `FILTER` | y | yes | string | FILTER | Clear (7,130); I (478); R (109); b (44); y#1 (37); b#1 (35); v (18); y (14); v#2 (11); `None` (106). No blank value |
+| `FILTER` | y | yes | string | FILTER | Clear (7,130); I (478); R (109); b (44); y#1 (37); b#1 (35); v (18); y (14); v#2 (11); blank, written as NULL (106) |
 | `CCDSERN` | n | yes | string | SERNO (synonym) | 23777 (4,197) and 25397 (3,184), with DETECTOR `Ikon`; 29204 (556), with `Ikon29204` and `Ikon 29204`; 4335 (45), with `Ixon` |
 | `NFRAMES` | n | yes | integer | FRMCNT (synonym) | 1 (all 7,982), also on the 8 kinetics cubes |
 | `ACQMODE` | n | yes | string | ACQMODE | Single (7,954); Kinetics (28) |
@@ -281,7 +286,7 @@ is the state of the synced copies at the survey of 2026-12-14.
 | C2 | Synced name `<YYYYMMDD>_CAM2_<seq>.fits` under the synced ZE060 tree | Yes (identity is the path) | Met on 7,982 files |
 | C3 | INSTRUME `Cam2` (any case) | Yes | Met after the sync split of `Cam2+Ikon`, `Cam2+Ikon29204`, `Cam2+Ikon 29204` and `Cam2+Ixon` |
 | C4 | DETECTOR is a non-blank string | Yes | Met on 7,982 files (section 4, DETECTOR) |
-| C5 | INSTMODE and FILTER cards present | Yes | Met; FILTER is present on all 7,982 files, with `None` on 106 |
+| C5 | INSTMODE and FILTER cards present | Yes | Met; the FILTER card is present on all 7,982 files, blank (NULL) on 106 |
 | C6 | NAXIS, NAXIS1, NAXIS2 integers; PLATESCL a positive float | Yes | Met on 7,982 files (PLATESCL 0.37) |
 | C7 | PROPID present (a calendar code or `UNKNOWN`) | Yes | Met; set on all files |
 | C8 | OBSTYPE card present | Yes | Met on 7,982 files (section 2.3) |
@@ -298,17 +303,12 @@ is the state of the synced copies at the survey of 2026-12-14.
 
 ## 8. Open points
 
-1. DETECTOR names three Ikon heads inconsistently. `Ikon` covers serials 23777
-   and 25397, and serial 29204 appears as both `Ikon29204` and `Ikon 29204`.
-   A canonical DETECTOR per head (for example from CCDSERN) needs a decision.
-2. FILTER is `None` on 106 ZERO frames. The value is kept as text, or it may
-   be mapped to NULL. This needs a decision.
-3. Eight kinetics frames are three-dimensional cubes. Header ingestion accepts
+1. Eight kinetics frames are three-dimensional cubes. Header ingestion accepts
    them. Their reduction is out of scope of this ICD.
-4. No `cam2` ingestion unit exists yet. Cam2 and Cam4 share the synced root
+2. No `cam2` ingestion unit exists yet. Cam2 and Cam4 share the synced root
    `/mnt/sto01/ze060`, which is open point L-18 of the ingestion pipeline ICD. A
    per-instrument run rejects the other instrument's frames.
-5. Five corrupt files are listed in
+3. Five corrupt files are listed in
    `~/logs/ze060_pipeline/ze060_corrupt_files.tsv`. None of them can be
    recovered from the source.
 
