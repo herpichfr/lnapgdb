@@ -15,28 +15,36 @@ import json
 from pathlib import Path
 from typing import List
 
+try:
+    from .sources import iter_instrument_directories, resolve_sources
+except ImportError:
+    # Allow running this file directly without the package having been
+    # installed, by putting the repo root on sys.path and importing lnapgdb
+    # as a regular top-level package instead.
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from lnapgdb.sources import iter_instrument_directories, resolve_sources
+
 
 def resolve_instrument_directories(config):
     """
-    Resolve each instrument's raw_data_directory from a loaded config dict,
-    expanding environment variables. Shared by FileWatcher and DatabaseChecker
-    so both always agree on where each instrument's data actually lives.
+    Resolve each instrument's raw directories from a loaded config dict,
+    expanding environment variables: its own raw_data_directory, if any, and
+    the root of every "sources" entry that lists it (see lnapgdb.sources).
+    Shared by FileWatcher, DatabaseChecker and ingest_report so all of them
+    always agree on where each instrument's data actually lives.
 
-    Returns a list of (instrument_name, Path, exists) tuples.
+    Returns a list of (instrument_name, Path, exists) tuples: one per root, so
+    an instrument with several roots appears once per root, and a root shared
+    by several instruments appears once per instrument (callers that must visit
+    a root once deduplicate on the Path).
     """
     resolved = []
-    data_root = config.get("data_root", "")
-    instruments = config.get("instruments", {})
 
-    for instrument_name, instrument_data in instruments.items():
-        raw_dir = os.path.expandvars(
-            instrument_data.get("raw_data_directory", ""))
-
-        if not raw_dir:
-            continue
-
-        full_path = Path(data_root) / raw_dir
-        resolved.append((instrument_name, full_path, full_path.exists()))
+    for instrument_name, roots in iter_instrument_directories(config):
+        for root in roots:
+            full_path = Path(root)
+            resolved.append((instrument_name, full_path, full_path.exists()))
 
     return resolved
 
@@ -51,8 +59,11 @@ class FileWatcher:
         process_existing=False,
         exclude_today_dir=True,
         instrument: str = None,
-        state_file: str = None
+        state_file: str = None,
+        source: str = None
     ):
+        if instrument and source:
+            raise ValueError("instrument and source are mutually exclusive")
         self.extensions = extensions or {'.fits', '.fit', '.fts'}
         self.poll_interval = poll_interval
         self.process_existing = process_existing
@@ -69,7 +80,7 @@ class FileWatcher:
 
         if config:
             self.directories = self._load_directories_from_config(
-                config, instrument=instrument)
+                config, instrument=instrument, source=source)
         else:
             self.directories = [Path(d) for d in (directories or [])]
 
@@ -314,17 +325,35 @@ class FileWatcher:
 
             time.sleep(self.poll_interval)
 
-    def _load_directories_from_config(self, config, instrument=None):
+    def _load_directories_from_config(self, config, instrument=None,
+                                      source=None):
         """
         Load directories from config file. When `instrument` is given, only
-        that instrument's directory is kept.
+        that instrument's directories are kept (all of its roots: with several
+        the watcher keeps one mtime checkpoint for all of them). When `source`
+        is given, only that source's root is kept. Each directory is kept once,
+        however many instruments share it.
         """
         directories = []
 
-        for instrument_name, full_path, exists in resolve_instrument_directories(config):
-            if instrument and instrument_name.lower() != instrument.lower():
+        if source:
+            entry = resolve_sources(config).get(source.lower())
+            if entry is None:
+                print(f"WARNING: Unknown source: {source}")
+                return directories
+            candidates = [(source, Path(entry['directory']))]
+        else:
+            candidates = [(name, full_path) for name, full_path, _
+                          in resolve_instrument_directories(config)
+                          if not instrument
+                          or name.lower() == instrument.lower()]
+
+        seen = set()
+        for _, full_path in candidates:
+            if full_path in seen:
                 continue
-            if exists:
+            seen.add(full_path)
+            if full_path.exists():
                 print(f"DEBUG: Watching {full_path}")
                 directories.append(full_path)
             else:

@@ -28,6 +28,15 @@ keeps out of the database on purpose are their own category: they are not
 the 'excluded' records of the issue log and, for the files not in the log, from
 a header check of the files on disk that are not in the database.
 
+NOTE: an instrument may have several raw roots (CAM1, CAM2 and CAM4 can each be
+in the BC060 root and in the ZE060 root, see lnapgdb.sources): its report
+surveys all of them. Instruments sharing a root (any of them) are siblings; for
+an instrument with siblings only, the files on disk are those whose header
+INSTRUME is not a sibling's (see drop_sibling_files()), so one instrument's
+report never counts another's files as missing. The issue log and the report
+are keyed by the INSTRUME of each file, not by the root nor by the ingestion
+unit that wrote them.
+
 Status of an instrument: OK, ATTENTION, NO DATA (nothing on disk, no issue log
 and nothing flagged for the night) or ERROR (report could not be built).
 
@@ -64,7 +73,8 @@ try:
     from .insertdb import InsertDB
     from .file_watcher import resolve_instrument_directories
     from .data_collector import (DataCollector, check_night_folder,
-                                 resolve_exclusion_rules, find_excluded)
+                                 resolve_exclusion_rules, find_excluded,
+                                 resolve_shared_directory_siblings)
 except ImportError:
     # Allow running this file directly without the package having been
     # installed, by putting the repo root on sys.path and importing lnapgdb
@@ -74,7 +84,8 @@ except ImportError:
     from lnapgdb.insertdb import InsertDB
     from lnapgdb.file_watcher import resolve_instrument_directories
     from lnapgdb.data_collector import (DataCollector, check_night_folder,
-                                        resolve_exclusion_rules, find_excluded)
+                                        resolve_exclusion_rules, find_excluded,
+                                        resolve_shared_directory_siblings)
 
 
 FITS_EXTENSIONS = {'.fits', '.fit', '.fts'}
@@ -304,6 +315,36 @@ def survey_disk(root, night, today):
             'channels': channels}
 
 
+def drop_sibling_files(files, siblings, workers=HEADER_SCAN_WORKERS):
+    """
+    `files` without those whose header INSTRUME (lower case) is one of
+    `siblings`: the other instruments that share a raw directory with the
+    instrument of the report (see
+    data_collector.resolve_shared_directory_siblings()), in any of its roots.
+    Their files belong to the report of that instrument, and are not missing
+    from this one: this keeps only the files of the instrument, plus those
+    nobody owns. Order is kept. Every file is read once, primary header only,
+    no checksum, on `workers` threads (network mount).
+
+    # NOTE: a file that cannot be opened or that has no INSTRUME is kept: its
+    # owner cannot be told, so it stays in the survey of every instrument
+    # sharing the root, as it would without this filter. So does a file whose
+    # INSTRUME is none of the siblings (it is rejected by every run).
+    """
+    def instrument_of(path):
+        try:
+            from astropy.io import fits
+            return str(fits.getheader(path, 0).get('INSTRUME') or '').lower()
+        except Exception:
+            return ''
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            instruments = list(pool.map(instrument_of, files))
+    return [f for f, inst in zip(files, instruments) if inst not in siblings]
+
+
 def scan_headers(files, workers=HEADER_SCAN_WORKERS):
     """
     Header scan standing in for the issue log: which header keys of `files`
@@ -364,23 +405,32 @@ def _like_escape(value):
     return (value.replace('!', '!!').replace('%', '!%').replace('_', '!_'))
 
 
-def query_db_paths(config, schema, instrument, root, folder_names):
+def _as_roots(roots):
+    """`roots` (one root, str or Path, or an iterable of them) as a list."""
+    if isinstance(roots, (str, os.PathLike)):
+        return [roots]
+    return list(roots)
+
+
+def query_db_paths(config, schema, instrument, roots, folder_names):
     """
     raw_path of every row of `instrument` whose file lives in one of the
-    folders named `folder_names` under `root`. Read-only.
+    folders named `folder_names` under one of `roots` (a root or a list of
+    them: an instrument can have several). Read-only.
     """
     if not _SCHEMA_RE.match(schema):
         raise ReportError(f"invalid database schema name '{schema}'")
 
-    prefix = _like_escape(str(root).rstrip('/'))
     clauses = []
     params = {'inst': instrument.lower()}
-    for i, name in enumerate(folder_names):
-        # '/<root>/<channel>/<night>/...' and the flat '/<root>/<night>/...'
-        params[f'a{i}'] = f"{prefix}/%/{_like_escape(name)}/%"
-        params[f'b{i}'] = f"{prefix}/{_like_escape(name)}/%"
-        clauses.append(f"raw_path LIKE :a{i} ESCAPE '!' "
-                       f"OR raw_path LIKE :b{i} ESCAPE '!'")
+    for j, root in enumerate(_as_roots(roots)):
+        prefix = _like_escape(str(root).rstrip('/'))
+        for i, name in enumerate(folder_names):
+            # '/<root>/<channel>/<night>/...' and the flat '/<root>/<night>/...'
+            params[f'a{j}_{i}'] = f"{prefix}/%/{_like_escape(name)}/%"
+            params[f'b{j}_{i}'] = f"{prefix}/{_like_escape(name)}/%"
+            clauses.append(f"raw_path LIKE :a{j}_{i} ESCAPE '!' "
+                           f"OR raw_path LIKE :b{j}_{i} ESCAPE '!'")
 
     query = text(
         f'SELECT raw_path FROM {schema}.primary_table '
@@ -464,7 +514,7 @@ def _safe_name(value):
     return re.sub(r'[^A-Za-z0-9_.-]', '_', value)
 
 
-def load_activity(instrument, folder_names, root):
+def load_activity(instrument, folder_names, roots):
     """
     Read the issue-log records of the night's folders.
 
@@ -473,13 +523,14 @@ def load_activity(instrument, folder_names, root):
 
     # NOTE: files whose header could not be read have no instrument and are
     # logged under 'unknown_<night>.jsonl'. Only their rejected/insert_failed
-    # records are taken, and only those located under this instrument's root.
+    # records are taken, and only those located under one of this
+    # instrument's roots (also the files of a source with no usable INSTRUME).
     """
     log_dir = get_log_dir() / 'ingest_issues'
     records = []
     bad = 0
     found = False
-    root_prefix = str(root).rstrip('/') + '/'
+    root_prefixes = tuple(str(r).rstrip('/') + '/' for r in _as_roots(roots))
 
     for name in folder_names:
         for source in (instrument, 'unknown'):
@@ -501,7 +552,8 @@ def load_activity(instrument, folder_names, root):
                     if source != instrument and not (
                             record.get('type') in ('rejected', 'insert_failed')
                             and os.path.abspath(
-                                str(record.get('file', ''))).startswith(root_prefix)):
+                                str(record.get('file', ''))).startswith(
+                                    root_prefixes)):
                         continue
                     records.append(record)
 
@@ -613,7 +665,10 @@ def build_report(config, root_dir, night, instrument, schema, now):
         if name.lower() == instrument:
             display = data.get('name', display)
 
-    root = None
+    # NOTE: every raw root of the instrument (its own raw_data_directory and
+    # the root of each source listing it), each once.
+    roots = []
+    root_exists = {}
     for name, path, exists in resolve_instrument_directories(config):
         if name.lower() != instrument:
             continue
@@ -622,9 +677,10 @@ def build_report(config, root_dir, night, instrument, schema, now):
                 f"raw_data_directory of '{instrument}' has an unresolved "
                 f"environment variable ({path}); source credentials/env.sh "
                 "first")
-        root = path
-        root_exists = exists
-    if root is None:
+        if path not in root_exists:
+            roots.append(path)
+        root_exists[path] = exists
+    if not roots:
         raise ReportError(f"instrument '{instrument}' has no raw_data_directory "
                           "in the config")
 
@@ -632,12 +688,27 @@ def build_report(config, root_dir, night, instrument, schema, now):
     today = now.date()
 
     # ---- disk -----------------------------------------------------------
-    if root_exists:
-        disk = survey_disk(root, night, today)
-    else:
-        disk = {'folders': [], 'misnamed': [], 'anomalies': [],
-                'channels': []}
-        problems.append(f"Raw data directory is not available: {root}")
+    disk = {'folders': [], 'misnamed': [], 'anomalies': [], 'channels': []}
+    for root in roots:
+        if not root_exists[root]:
+            problems.append(f"Raw data directory is not available: {root}")
+            continue
+        surveyed = survey_disk(root, night, today)
+        for key in ('folders', 'misnamed', 'anomalies'):
+            disk[key].extend(surveyed[key])
+        disk['channels'].extend(c for c in surveyed['channels']
+                                if c not in disk['channels'])
+    siblings = resolve_shared_directory_siblings(config).get(instrument)
+    if siblings:
+        # NOTE: a root is shared with other instruments: keep only the files
+        # that are not theirs. A misnamed folder left with no file of this
+        # instrument is not its anomaly. The file counts of the 'anomalies'
+        # (folders of other nights) are not filtered.
+        for f in disk['folders']:
+            f['files'] = drop_sibling_files(f['files'], siblings)
+        for m in disk['misnamed']:
+            m['files'] = drop_sibling_files(m['files'], siblings)
+        disk['misnamed'] = [m for m in disk['misnamed'] if m['files']]
 
     folder_names = sorted({f['folder'] for f in disk['folders']} | {night})
     disk_files = {}
@@ -648,7 +719,7 @@ def build_report(config, root_dir, night, instrument, schema, now):
     # ---- database -------------------------------------------------------
     db_paths = None
     try:
-        db_paths = query_db_paths(config, schema, instrument, root, folder_names)
+        db_paths = query_db_paths(config, schema, instrument, roots, folder_names)
     except ReportError:
         raise
     except Exception as e:
@@ -686,7 +757,7 @@ def build_report(config, root_dir, night, instrument, schema, now):
     if misnamed and db_set is not None:
         try:
             misnamed_db = set(query_db_paths(
-                config, schema, instrument, root,
+                config, schema, instrument, roots,
                 sorted({m['folder'] for m in misnamed})))
             for m in misnamed:
                 misnamed_in_db[m['path']] = sum(
@@ -699,7 +770,7 @@ def build_report(config, root_dir, night, instrument, schema, now):
                             f"{_short(first_line, 300)}")
 
     # ---- issue log ------------------------------------------------------
-    activity = load_activity(instrument, folder_names, root)
+    activity = load_activity(instrument, folder_names, roots)
     records = activity['records']
     aggregates = merge_aggregates(records)
     rejected = {}
@@ -764,14 +835,20 @@ def build_report(config, root_dir, night, instrument, schema, now):
         else:
             reasons[p] = 'never attempted'
 
+    def root_of(path):
+        for r in roots:
+            if path.startswith(str(r).rstrip('/') + '/'):
+                return r
+        return None
+
     def rel(path):
         try:
-            return os.path.relpath(path, str(root))
+            return os.path.relpath(path, str(root_of(path) or roots[0]))
         except ValueError:
             return path
 
     def rel_db(path):
-        if path.startswith(str(root).rstrip('/') + '/'):
+        if root_of(path) is not None:
             return rel(path)
         return path
 

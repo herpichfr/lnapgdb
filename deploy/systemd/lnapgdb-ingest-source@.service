@@ -1,0 +1,25 @@
+[Unit]
+Description=lnapgdb ingestion of the %i raw root: watch it and ingest new files of any of its instruments 09:00-16:00
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Dropbox/lnapgdb
+Environment=TMPDIR=/ssdsto1/data/mnt
+# One instance per raw root of config "sources" (bc060, ze060). Any of the
+# instruments the source lists (cam1, cam2, cam4) can be in either root, so
+# each file is routed by its INSTRUME header; a frame that fails goes to the
+# failed_directory of ITS instrument. env.sh exports the raw-data mount points
+# ($BC060_PATH, $ZE060_PATH, ...) that config/config.json refers to. The
+# service exits by itself at the end of --scan-window; the timer starts it
+# again the next morning, and --state-file lets it resume from where it
+# stopped. Instruments with a raw root of their own (sparc4, ...) keep using
+# lnapgdb-ingest@.service.
+ExecStart=/bin/bash -c '. credentials/env.sh && exec %h/py313/bin/python -m lnapgdb.observation_manager --source %i --db_schema dev --scan-window 09:00-16:00 --exit-after-window --state-file %h/.local/state/lnapgdb/watcher_%i.json --verbose --log-level INFO --log-file %h/logs/lnapgdb_ingest_%i.log'
+Restart=on-failure
+RestartSec=5min
+# Backstop in case a batch hangs past the window
+RuntimeMaxSec=10h
+MemoryMax=24G
+MemorySwapMax=8G

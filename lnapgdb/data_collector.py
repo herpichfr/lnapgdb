@@ -22,6 +22,7 @@ from astropy.io import fits
 try:
     from .log_utils import setup_logging, get_log_dir, ensure_not_root
     from .coords import ra_to_degrees, dec_to_degrees, angle_to_degrees
+    from .sources import instrument_raw_directories, resolve_sources
 except ImportError:
     # Allow running this file directly without the package having been
     # installed, by putting the repo root on sys.path and importing lnapgdb
@@ -30,6 +31,7 @@ except ImportError:
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from lnapgdb.log_utils import setup_logging, get_log_dir, ensure_not_root
     from lnapgdb.coords import ra_to_degrees, dec_to_degrees, angle_to_degrees
+    from lnapgdb.sources import instrument_raw_directories, resolve_sources
 
 logger = logging.getLogger("lnapgdb")
 
@@ -176,24 +178,33 @@ def check_night_folder(path, root, date_obs, today):
 
 def resolve_night_folder_roots(config):
     """
-    {instrument (lower case): resolved raw_data_directory} of the instruments
-    whose config entry has "enforce_night_folder": true. The directory is
-    expandvars'd, joined to data_root and realpath-normalised; an instrument
-    whose directory still holds an unresolved variable is skipped (with a
-    warning), which leaves it unenforced.
+    {instrument (lower case): resolved raw root} of the instruments whose
+    config entry has "enforce_night_folder": true. The roots of an instrument
+    are its raw_data_directory and the root of every source listing it (see
+    sources.instrument_raw_directories()), realpath-normalised: the value is
+    the root as a str when the instrument has one, a list of them when it has
+    several (process_file accepts both). A root that still holds an unresolved
+    variable is skipped (with a warning); an instrument left with none is
+    absent, which leaves it unenforced.
     """
     roots = {}
-    data_root = (config or {}).get('data_root', '')
     for name, inst in ((config or {}).get('instruments') or {}).items():
         if not inst.get('enforce_night_folder'):
             continue
-        raw_dir = os.path.expandvars(inst.get('raw_data_directory', ''))
-        if not raw_dir or '$' in raw_dir:
+        resolved = []
+        for raw_dir in instrument_raw_directories(config, name):
+            if '$' in raw_dir:
+                logger.warning(
+                    f"Night-folder check skipped for '{name}': "
+                    f"raw_data_directory '{raw_dir}' is not resolved.")
+                continue
+            resolved.append(os.path.realpath(raw_dir))
+        if not resolved:
             logger.warning(
                 f"Night-folder check skipped for '{name}': "
-                f"raw_data_directory '{raw_dir}' is not resolved.")
+                "raw_data_directory '' is not resolved.")
             continue
-        roots[name.lower()] = os.path.realpath(os.path.join(data_root, raw_dir))
+        roots[name.lower()] = resolved[0] if len(resolved) == 1 else resolved
     return roots
 
 
@@ -220,6 +231,29 @@ def resolve_ignored_keywords(config):
     return {name.lower(): {str(k).upper() for k in inst['ignored_keywords']}
             for name, inst in ((config or {}).get('instruments') or {}).items()
             if inst.get('ignored_keywords')}
+
+
+def resolve_shared_directory_siblings(config):
+    """
+    {instrument (lower case): set of lower-cased names of the OTHER
+    instruments that share a raw directory with it}. Two instruments are
+    siblings when ANY of their raw roots is the same: the roots are those of
+    sources.instrument_raw_directories() (own raw_data_directory plus the root
+    of every source listing the instrument), expandvars'd, joined to data_root
+    and normpath'd. Instruments that share a directory with another one can
+    only be told apart by the INSTRUME header of each file (see
+    DataCollector.process_file(shared_siblings)). Instruments that share none
+    are absent.
+    """
+    by_directory = {}
+    for name in ((config or {}).get('instruments') or {}):
+        for directory in instrument_raw_directories(config, name):
+            by_directory.setdefault(directory, set()).add(name.lower())
+    siblings = {}
+    for group in by_directory.values():
+        for name in group:
+            siblings.setdefault(name, set()).update(group - {name})
+    return {name: others for name, others in siblings.items() if others}
 
 
 def resolve_exclusion_rules(config):
@@ -600,12 +634,19 @@ class DataCollector:
                  config=None,
                 failed_files_log=None,
                  debug=False,
-                 instrument=None
+                 instrument=None,
+                 source=None
                  ):
         self.fits_files = fits_files
         # NOTE: the single instrument this run ingests (lower case), or None
         # to accept every instrument (no per-run restriction).
         self.instrument = instrument.lower() if instrument else None
+        # NOTE: the source (key of config "sources", lower case) this run
+        # ingests, or None. A run ingests either one instrument or the
+        # instruments of one source: each file is routed by its INSTRUME.
+        self.source = source.lower() if source else None
+        if self.instrument and self.source:
+            raise ValueError("instrument and source are mutually exclusive")
         self.db_schema = db_schema
         self.nprocs = nprocs
         self.debug = debug
@@ -625,6 +666,11 @@ class DataCollector:
         # {'file', 'instrument', 'valid', 'issues'}, 'issues' being the
         # WARNING/ERROR/CRITICAL messages captured while processing it.
         self.last_results = []
+        # NOTE: files of the last collect_data() call that belong to another
+        # instrument sharing the raw directory (see
+        # resolve_shared_directory_siblings()). They are in none of
+        # last_results, valid, failed or excluded.
+        self.foreign_files = []
 
         # 1. Define where models should live relative to this script
         self.root_dir = os.path.dirname(
@@ -724,7 +770,10 @@ class DataCollector:
             expected_instrument=None,
             legacy_instruments=None,
             ignored_keywords=None,
-            exclusion_rules=None
+            exclusion_rules=None,
+            shared_siblings=None,
+            source_instruments=None,
+            source=None
     ):
         """
         Process a single FITS file: extract header, validate, and return data.
@@ -760,6 +809,29 @@ class DataCollector:
         'error' key, so it is neither a rejection nor a failure. When None,
         nothing is excluded.
 
+        `shared_siblings` (set of lower-case names, i.e. the entry of
+        `expected_instrument` in resolve_shared_directory_siblings()) lists the
+        other instruments that share the raw directory with
+        `expected_instrument`. A file whose INSTRUME is one of them belongs to
+        another run: it is logged at DEBUG and returned as {'foreign': True,
+        ...}, with no row and no 'error' key, so it is neither a rejection, an
+        exclusion nor a failure and leaves no issue. Any other INSTRUME that
+        differs from `expected_instrument` is rejected as before. When None,
+        no instrument is a sibling.
+
+        `source_instruments` (set of lower-case names, see
+        resolve_sources()) puts the call in source mode: the raw directory is
+        a source whose files may be of any of those instruments, so none is
+        expected. A file whose INSTRUME is one of them is processed for that
+        instrument, with ITS model, legacy flag, ignored keywords, exclusion
+        rules and night-folder rule. A file with any other INSTRUME, or none, is
+        rejected (ERROR, CRITICAL when absent) and attributed to no instrument
+        ('instrument_name' None). `source` is the name of the source; it is
+        carried in the 'source' key of the result of such a rejection (and of a
+        file that cannot be opened) so that the failed file is logged to the
+        failed_directory of the source (see collect_data()). Mutually exclusive
+        with `expected_instrument`. When None, nothing changes.
+
         `instrument_models_cache` ({instrument: model}) is filled with each
         instrument model the first time it is loaded, so callers that pass
         the same dict avoid reloading it. When None, a fresh cache is used
@@ -770,8 +842,16 @@ class DataCollector:
         dicts (see _IssueRecorder).
         """
 
+        if source_instruments is not None and expected_instrument:
+            raise ValueError(
+                "expected_instrument and source_instruments are mutually "
+                "exclusive")
         if instrument_models_cache is None:
             instrument_models_cache = {}
+        # NOTE: the key that routes a file with no instrument to the failed
+        # directory of its source (source mode only; absent otherwise).
+        of_source = ({'source': source}
+                     if source_instruments is not None and source else {})
 
         recorder = _IssueRecorder(logger)
         logger = recorder
@@ -788,7 +868,8 @@ class DataCollector:
                 'error': True,
                 'file': file,
                 'instrument_name': None,
-                'issues': recorder.issues
+                'issues': recorder.issues,
+                **of_source
             }
 
         if not primary_model:
@@ -805,6 +886,37 @@ class DataCollector:
                 'error': True,
                 'file': file,
                 'instrument_name': expected_instrument,
+                'issues': recorder.issues,
+                **of_source
+            }
+
+        if (source_instruments is not None
+                and instrument not in source_instruments):
+            logger.error(
+                f"File '{file}' has INSTRUME '{header.get('INSTRUME')}' which "
+                f"is none of the instruments of its source "
+                f"({sorted(source_instruments)}); not ingested.")
+            return {
+                'error': True,
+                'file': file,
+                'instrument_name': None,
+                'issues': recorder.issues,
+                **of_source
+            }
+
+        if expected_instrument and instrument in (shared_siblings or ()):
+            # NOTE: logged on the wrapped logger, not on the recorder: a file
+            # of an instrument that shares the raw directory is not an issue,
+            # so it must not reach the aggregates of the issue log nor the
+            # rejected files.
+            recorder._logger.debug(
+                f"File '{file}' has INSTRUME '{header.get('INSTRUME')}', "
+                f"which shares this raw directory with "
+                f"'{expected_instrument}'; skipped.", stacklevel=2)
+            return {
+                'foreign': True,
+                'file': file,
+                'instrument_name': instrument,
                 'issues': recorder.issues
             }
 
@@ -836,8 +948,13 @@ class DataCollector:
                 'issues': recorder.issues
             }
 
-        night_root = (night_folder_roots or {}).get(instrument)
-        if night_root:
+        night_roots = (night_folder_roots or {}).get(instrument)
+        if isinstance(night_roots, (str, os.PathLike)):
+            night_roots = [night_roots]
+        # NOTE: an instrument with several raw roots: the file is under at
+        # most one of them, and check_night_folder() passes a file that is not
+        # under the root it is given.
+        for night_root in night_roots or ():
             ok, reason = check_night_folder(
                 file, night_root, header.get('DATE-OBS'),
                 datetime.date.today())
@@ -921,8 +1038,15 @@ class DataCollector:
         """Collect and validate FITS header data for database insertion."""
         new_fits_files = self.fits_files
         self.last_results = []
+        self.foreign_files = []
         if not new_fits_files:
             return pd.DataFrame(), pd.DataFrame()  # Return empty DataFrames if no new files
+
+        source_instruments = None
+        if self.source:
+            source_instruments = set(
+                resolve_sources(self.config).get(self.source, {})
+                .get('instruments', ()))
 
         worker = partial(self.process_file,
                          primary_model=self.primary_model,
@@ -934,7 +1058,11 @@ class DataCollector:
                              self.config),
                          ignored_keywords=resolve_ignored_keywords(
                              self.config),
-                         exclusion_rules=resolve_exclusion_rules(self.config))
+                         exclusion_rules=resolve_exclusion_rules(self.config),
+                         shared_siblings=resolve_shared_directory_siblings(
+                             self.config).get(self.instrument),
+                         source_instruments=source_instruments,
+                         source=self.source)
 
         if self.debug or len(new_fits_files) < self.nprocs or self.nprocs <= 1:
             self.logger.warning(
@@ -952,6 +1080,18 @@ class DataCollector:
                     f"({e}). Falling back to single-file (sequential) processing."
                 )
                 data = [worker(file) for file in new_fits_files]
+
+        # NOTE: a file of another instrument that shares this raw directory
+        # (see process_file(shared_siblings)) is in none of the buckets below,
+        # nor in last_results: it never reaches the issue log, the failed-files
+        # log or the aggregates.
+        self.foreign_files = [d['file'] for d in data
+                              if d and d.get('foreign')]
+        data = [d for d in data if not (d and d.get('foreign'))]
+        if self.foreign_files:
+            self.logger.info(
+                f"{len(self.foreign_files)} file(s) belong to another "
+                "instrument sharing this raw directory; skipped.")
 
         self.last_results = [
             {
@@ -989,10 +1129,22 @@ class DataCollector:
                     full_path = os.path.join(data_root, failed_dir)
                     failed_dirs[name.lower()] = full_path
 
-        # Categorize errors by instrument
+            # NOTE: a source may name a catch-all failed_directory, for the
+            # files of its root that belong to no instrument (no usable
+            # INSTRUME). It never shadows an instrument of the same name.
+            for name, source_data in resolve_sources(self.config).items():
+                if source_data['failed_directory']:
+                    failed_dirs.setdefault(name, os.path.join(
+                        data_root, source_data['failed_directory']))
+
+        # Categorize errors by instrument: the instrument of the file, which
+        # is not the instrument of the run (a failing Cam1 frame of the ZE060
+        # root goes to the failed_directory of Cam1). A file with no
+        # instrument goes to its source, in source mode, else to 'unknown'.
         failed_by_instrument = {}
         for item in failed_data:
-            inst = item.get('instrument_name') or 'unknown'
+            inst = (item.get('instrument_name') or item.get('source')
+                    or 'unknown')
             failed_by_instrument.setdefault(inst, []).append(item['file'])
 
         # Save in the correct directory

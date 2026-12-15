@@ -30,6 +30,7 @@ try:
     from .data_collector import DataCollector, normalise_issue
     from .insertdb import InsertDB
     from .file_watcher import FileWatcher
+    from .sources import resolve_sources
     # from .database_checker import DatabaseChecker
 except ImportError:
     # Allow running this file directly (e.g. `python3 observation_manager.py`)
@@ -41,6 +42,7 @@ except ImportError:
     from lnapgdb.data_collector import DataCollector, normalise_issue
     from lnapgdb.insertdb import InsertDB
     from lnapgdb.file_watcher import FileWatcher
+    from lnapgdb.sources import resolve_sources
 
 
 def parse_arguments():
@@ -49,12 +51,24 @@ def parse_arguments():
                         help='Root directories to monitor for new images')
     parser.add_argument('--config', type=str, default='config.json',
                         help='Path to the configuration file')
-    parser.add_argument('--instrument', type=str, required=True,
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument('--instrument', type=str,
                         help="The single instrument (a key of config "
                              "'instruments', e.g. sparc4, cam1) this run "
                              "ingests; files whose INSTRUME header resolves "
                              "to another instrument are rejected and "
-                             "reported, never inserted")
+                             "reported, never inserted (except those of an "
+                             "instrument sharing its raw directory, which are "
+                             "skipped silently). All the raw roots of the "
+                             "instrument are watched")
+    target.add_argument('--source', type=str,
+                        help="A raw root shared by several instruments (a key "
+                             "of config 'sources', e.g. bc060, ze060): "
+                             "watches that root and ingests every file whose "
+                             "INSTRUME is one of the instruments listed by "
+                             "the source, each with its own model and "
+                             "settings. A file with another INSTRUME, or "
+                             "none, is rejected and reported, never inserted")
     parser.add_argument('--db_schema', type=str,
                         default='public',
                         choices=['public', 'dev', 'cyc', 'prod'],
@@ -113,7 +127,10 @@ def parse_arguments():
                         help='Enable verbose logging')
 
     args = parser.parse_args()
-    args.instrument = args.instrument.strip().lower()
+    if args.instrument is not None:
+        args.instrument = args.instrument.strip().lower()
+    if args.source is not None:
+        args.source = args.source.strip().lower()
     try:
         start_text, end_text = args.scan_window.split('-')
         args.scan_start = datetime.strptime(start_text.strip(), '%H:%M').time()
@@ -167,11 +184,13 @@ def night_from_path(path):
 def without_excluded(files, collector):
     """
     `files` without those that `collector` (DataCollector, or None) kept out
-    of the database by an exclusion rule: they are not failures, so they never
-    go to the failed-files log.
+    of the database by an exclusion rule, or that belong to another instrument
+    sharing the raw directory (collector.foreign_files): they are not
+    failures, so they never go to the failed-files log.
     """
     excluded = {r['file'] for r in getattr(collector, 'last_results', [])
                 if r.get('excluded')}
+    excluded.update(getattr(collector, 'foreign_files', []))
     return [f for f in files if f not in excluded]
 
 
@@ -434,12 +453,28 @@ def main():
     observation_manager = ObservationManager(args)
     db_schema = observation_manager.db_schema
 
-    # NOTE: one run ingests exactly one instrument, so data from different
-    # instruments sharing a raw directory are never mixed in a run.
+    # NOTE: a run ingests either exactly one instrument (--instrument), or
+    # every instrument listed by one source (--source: a raw root shared by
+    # several instruments, each file routed by its INSTRUME header).
     known_instruments = sorted(
         str(k).lower()
         for k in observation_manager.config.get('instruments', {}))
-    if args.instrument not in known_instruments:
+    if args.source:
+        sources = resolve_sources(observation_manager.config)
+        if args.source not in sources:
+            observation_manager.logger.critical(
+                f"Unknown source '{args.source}'; configured sources: "
+                f"{sorted(sources)}")
+            exit(2)
+        unknown = [i for i in sources[args.source]['instruments']
+                   if i not in known_instruments]
+        if unknown or not sources[args.source]['instruments']:
+            observation_manager.logger.critical(
+                f"Source '{args.source}' lists instruments that are not "
+                f"configured ({unknown}) or none at all; configured "
+                f"instruments: {known_instruments}")
+            exit(2)
+    elif args.instrument not in known_instruments:
         observation_manager.logger.critical(
             f"Unknown instrument '{args.instrument}'; configured "
             f"instruments: {known_instruments}")
@@ -458,6 +493,7 @@ def main():
             poll_interval=args.cadence,
             exclude_today_dir=args.avoid_work_hours,
             instrument=args.instrument,
+            source=args.source,
             state_file=args.state_file
         )
 
@@ -524,7 +560,8 @@ def main():
                 config=observation_manager.config,
                 debug=args.debug,
                 logger=observation_manager.logger,
-                instrument=args.instrument
+                instrument=args.instrument,
+                source=args.source
             )
 
             p_df, i_df = data_collector.collect_data()
@@ -648,7 +685,8 @@ def main():
                     config=observation_manager.config,
                     debug=args.debug,
                     logger=observation_manager.logger,
-                    instrument=args.instrument
+                    instrument=args.instrument,
+                    source=args.source
                 )
 
                 p_df, i_df = data_collector.collect_data()
@@ -663,6 +701,12 @@ def main():
                 continue
 
             if p_df.empty:
+                # NOTE: no result at all for a non-empty batch means every
+                # file belongs to another instrument sharing the raw directory
+                # (already counted by the collector): nothing to warn about,
+                # record or send to the failed-files log.
+                if not data_collector.last_results:
+                    continue
                 counts = data_collector.outcome_counts()
                 observation_manager.logger.warning(
                     "No valid data collected from this batch "

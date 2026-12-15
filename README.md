@@ -133,19 +133,67 @@ lnapgdb-observation-manager --instrument sparc4
 # equivalent to: python -m lnapgdb.observation_manager --instrument sparc4
 ```
 
-`--instrument` is required: a run ingests exactly **one** instrument (a key of
+Either `--instrument` or `--source` is required (they are mutually
+exclusive). `--instrument` ingests exactly **one** instrument (a key of
 `instruments` in `config/config.json`), so data from different instruments are
-never mixed, even when they share a raw directory (e.g. `/mnt/sto01/bc060`
-holds BC060 telescope data). When watching, only that instrument's directory
-is monitored. Files whose `INSTRUME` header resolves to another instrument are
-rejected, logged as an error and reported, never inserted. An unknown
-instrument aborts the run with exit code 2. Frames that an instrument's
+never mixed. When watching, all the raw directories of that instrument are
+monitored (see below). Files whose `INSTRUME` header resolves to another
+instrument are rejected, logged as an error and reported, never inserted. An
+unknown instrument or source aborts the run with exit code 2. Frames that an instrument's
 `exclude` rule keeps out of the database are neither inserted nor failures
 (no instrument has one at present): see "Exclusion rules" below.
+
+**Shared raw roots (`sources`).** CAM1, CAM2 and CAM4 can each be written to
+either 60 cm root (`$BC060_PATH`, `$ZE060_PATH`) at any moment, a camera
+change in the middle of a night included. The top-level `sources` section of
+`config/config.json` names those roots and the instruments that can show up in
+them; the `INSTRUME` header of each file (normalised by the sync to `Cam1`,
+`Cam2` or `Cam4`) tells which one a file belongs to, whatever the root:
+
+```json
+"sources": {
+  "bc060": {"raw_data_directory": "$BC060_PATH", "failed_directory": "$BC060_FAILED_PATH",
+            "instruments": ["cam1", "cam2", "cam4"]},
+  "ze060": {"raw_data_directory": "$ZE060_PATH", "failed_directory": "$ZE060_FAILED_PATH",
+            "instruments": ["cam1", "cam2", "cam4"]}
+}
+```
+
+The raw roots of an instrument are its own `raw_data_directory`, if it has
+one (SPARC4, ECHARPE, ...: they behave as before), plus the root of every
+source that lists it; `lnapgdb/sources.py` resolves them for every consumer
+(watcher, collector, report, database checker). `config/` holds `$VARIABLES`
+only, never a literal path.
+
+- `--source bc060` (or `ze060`) watches that root and ingests every file whose
+  `INSTRUME` is one of the instruments of the source, each validated with its
+  own camera's model, `legacy` flag, `ignored_keywords` and `exclude` rules and
+  inserted for its camera. A file with any other `INSTRUME`, or none, is
+  rejected as an error (reported under `unknown`), never inserted.
+- A frame that fails is logged (`failed_fits.log`) in the `failed_directory` of
+  **its camera**, whatever the root it came from: a failing Cam1 frame of the
+  ZE060 root goes to `$BC060_FAILED_PATH`. A frame of no camera goes to the
+  `failed_directory` of its source.
+- `--instrument cam1` stays available for manual runs: it scans all the roots
+  of CAM1 and skips, silently, a file whose `INSTRUME` is a sibling (an
+  instrument that shares any root with it: DEBUG, plus one INFO line with the
+  count). It is not an error, not rejected, and never reaches the failed-files
+  log, the issue log or the report. An `INSTRUME` that is none of them is
+  rejected. Known limit of that manual mode: with several roots the watcher
+  keeps a single modification-time checkpoint for all of them.
+- `ingest_report` stays per camera: a camera's files on disk are those of all
+  its roots whose `INSTRUME` is not a sibling's, so the report of CAM4 does not
+  count the CAM2 files as missing. It reads the issue log by `INSTRUME` (not by
+  ingestion unit), and costs one header read per file for the instruments that
+  have siblings (SPARC4 is read as before); a file that cannot be opened or has
+  no `INSTRUME` stays in the survey of all of them.
+- `database_checker` scans each root once, and `retry_missing` routes every
+  file by its own `INSTRUME`.
 
 ```bash
 python -m lnapgdb.observation_manager --instrument sparc4 --db_schema dev --test --test_images '/mnt/sparc4/*/20261208/*.fits' -n 16
 python -m lnapgdb.observation_manager --instrument cam1 --db_schema dev --test --test_images '/mnt/sto01/bc060/<night>/*.fits' -n 16
+python -m lnapgdb.observation_manager --source ze060 --db_schema dev --test --test_images '/mnt/sto01/ze060/<night>/*.fits' -n 16
 ```
 
 ### 📄 Logs
@@ -158,9 +206,9 @@ yet. Log files are never written inside the package/installation directory.
 ### Scheduled ingestion (`lnapgdb-ingest@.service` / `.timer`)
 
 `deploy/systemd/lnapgdb-ingest@.{service,timer}` is a template with one
-instance per instrument. The timer starts `lnapgdb-ingest@sparc4.timer` and
-`lnapgdb-ingest@cam1.timer` at 09:00; each service watches its instrument's
-raw-data root and stops scanning at 16:00
+instance per instrument that has a raw root of its own (`sparc4`). The timer
+starts `lnapgdb-ingest@sparc4.timer` at 09:00; the service watches the
+instrument's raw-data root and stops scanning at 16:00
 (`--scan-window 09:00-16:00 --exit-after-window`). It resumes from its
 checkpoint at the next start (`--state-file
 ~/.local/state/lnapgdb/watcher_<instrument>.json`), so files written while the
@@ -171,8 +219,29 @@ Install (the service reads `credentials/env.sh` for the raw-data mount points):
 ```bash
 cp deploy/systemd/lnapgdb-ingest@.* ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now lnapgdb-ingest@sparc4.timer lnapgdb-ingest@cam1.timer
+systemctl --user enable --now lnapgdb-ingest@sparc4.timer
 ```
+
+The 60 cm roots use the second template,
+`deploy/systemd/lnapgdb-ingest-source@.{service,timer}`, with one instance per
+**source** (`bc060`, `ze060`): it runs `observation_manager --source %i`, so
+each root unit ingests any of CAM1, CAM2 and CAM4 found there. Same window
+(09:00-16:00), same `Restart`/memory settings, checkpoint
+`~/.local/state/lnapgdb/watcher_<source>.json` and log
+`~/logs/lnapgdb_ingest_<source>.log`. Source names never collide with
+instrument names. Do not run `lnapgdb-ingest@cam1/cam2/cam4` together with
+them: both would ingest the same files.
+
+```bash
+cp deploy/systemd/lnapgdb-ingest-source@.* ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now lnapgdb-ingest-source@bc060.timer lnapgdb-ingest-source@ze060.timer
+```
+
+A root unit that starts with no state file skips what is already on disk (no
+backfill); to continue from the checkpoint of the unit it replaces, copy
+`watcher_cam1.json` to `watcher_bc060.json` (same root, same format) while the
+old unit is stopped.
 
 The three options used here are new in `observation_manager`:
 `--scan-window HH:MM-HH:MM` (default `10:00-16:00`, the local-time window in

@@ -48,10 +48,17 @@ class DatabaseChecker:
     def __init__(self, directories=None, config=None, db=None, date=None,
                  extensions=None, schema="public"):
         if config:
-            self.directories = [
+            # NOTE: an instrument has one directory per raw root (its own and
+            # that of every source listing it) and instruments share roots
+            # (CAM1, CAM2 and CAM4 are all in the BC060 and ZE060 roots): each
+            # directory is scanned once, or its files would be listed (and
+            # retried) once per instrument and root. The files are not
+            # attributed to an instrument here: a file is missing or not by its
+            # raw_path, and retry_missing.py routes each one by its INSTRUME.
+            self.directories = list(dict.fromkeys(
                 full_path for _, full_path, exists in resolve_instrument_directories(config)
                 if exists
-            ]
+            ))
         else:
             self.directories = [Path(d) for d in (directories or [])]
 
