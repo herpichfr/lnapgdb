@@ -30,6 +30,7 @@ from sqlalchemy import (
     create_engine, func, Column, Integer, String, Float,
     ForeignKey, Date, DateTime, Boolean, Numeric, Index, text
 )
+from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.declarative import declarative_base
 
@@ -98,6 +99,16 @@ def build_models(db_schema):
         dec_deg = Column(Float, nullable=True,
                          info={'description': 'Declination in decimal degrees '
                                               '(J2000.0), derived from DEC'})
+        # NOTE: public_id is what the web application shows instead of id.
+        # It is filled by the database (never by the ingestion), so it is not
+        # in the JSON models. Existing schemas get it from sql/access_prep.sql,
+        # which creates the same unique index name as unique=True does here;
+        # sync_schema does not touch it (adding a NOT NULL volatile default
+        # rewrites the table under a lock: a decision for the owner).
+        public_id = Column(UUID(as_uuid=True), server_default=text('gen_random_uuid()'),
+                           nullable=False, unique=True,
+                           info={'description': 'Public identifier of the frame '
+                                                '(uuid), replaces id in the web views'})
 
         # NOTE: Model columns are added dynamically from the JSON files
 
