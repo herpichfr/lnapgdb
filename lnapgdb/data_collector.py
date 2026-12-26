@@ -23,6 +23,7 @@ try:
     from .log_utils import setup_logging, get_log_dir, ensure_not_root
     from .coords import ra_to_degrees, dec_to_degrees, angle_to_degrees
     from .sources import instrument_raw_directories, resolve_sources
+    from .fits_io import image_header, is_compressed_name, read_image_header
 except ImportError:
     # Allow running this file directly without the package having been
     # installed, by putting the repo root on sys.path and importing lnapgdb
@@ -32,6 +33,8 @@ except ImportError:
     from lnapgdb.log_utils import setup_logging, get_log_dir, ensure_not_root
     from lnapgdb.coords import ra_to_degrees, dec_to_degrees, angle_to_degrees
     from lnapgdb.sources import instrument_raw_directories, resolve_sources
+    from lnapgdb.fits_io import (image_header, is_compressed_name,
+                                 read_image_header)
 
 logger = logging.getLogger("lnapgdb")
 
@@ -323,8 +326,9 @@ def find_excluded(files, exclusion_rules, workers=8):
     by the tools that look at files on disk that are not in the database
     (database_checker, ingest_report), to tell the excluded from the missing.
 
-    Reads the primary header only, without checksum, on `workers` threads. A
-    file whose header cannot be read is not excluded (ingestion rejects it).
+    Reads one header only (see fits_io.image_header()), without checksum, on
+    `workers` threads. A file whose header cannot be read is not excluded
+    (ingestion rejects it).
     Returns {} at once when no rule is configured.
     """
     if not exclusion_rules or not files:
@@ -332,7 +336,7 @@ def find_excluded(files, exclusion_rules, workers=8):
 
     def check(path):
         try:
-            header = fits.getheader(path, 0)
+            header = read_image_header(path)
             instrument = str(header.get('INSTRUME') or '').strip().lower()
             return path, exclusion_reason(header, instrument, exclusion_rules)
         except Exception:
@@ -860,8 +864,12 @@ class DataCollector:
         raw_full_filename = os.path.abspath(file)
 
         try:
-            with fits.open(file, checksum=True) as hdul:
-                header = hdul[0].header
+            # NOTE: no checksum verification of a compressed file: it would
+            # load every HDU and read the whole compressed data unit, while
+            # only the header is used here.
+            with fits.open(file,
+                           checksum=not is_compressed_name(file)) as hdul:
+                header = image_header(hdul)
         except Exception as e:
             logger.error(f"Error opening file '{file}': {e}")
             return {

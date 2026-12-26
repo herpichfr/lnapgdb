@@ -75,6 +75,8 @@ try:
     from .data_collector import (DataCollector, check_night_folder,
                                  resolve_exclusion_rules, find_excluded,
                                  resolve_shared_directory_siblings)
+    from .fits_io import (FITS_EXTENSIONS, has_fits_extension,
+                          read_image_header)
 except ImportError:
     # Allow running this file directly without the package having been
     # installed, by putting the repo root on sys.path and importing lnapgdb
@@ -86,9 +88,10 @@ except ImportError:
     from lnapgdb.data_collector import (DataCollector, check_night_folder,
                                         resolve_exclusion_rules, find_excluded,
                                         resolve_shared_directory_siblings)
+    from lnapgdb.fits_io import (FITS_EXTENSIONS, has_fits_extension,
+                                 read_image_header)
 
 
-FITS_EXTENSIONS = {'.fits', '.fit', '.fts'}
 SAMPLE_LIMIT = 5
 BODY_LIST_CAP = 50
 HEADER_SCAN_WORKERS = 8
@@ -176,8 +179,7 @@ def list_fits(folder):
                     if entry.is_dir(follow_symlinks=False):
                         stack.append(entry.path)
                     elif (entry.is_file(follow_symlinks=False)
-                          and os.path.splitext(entry.name)[1].lower()
-                          in FITS_EXTENSIONS):
+                          and has_fits_extension(entry.name, FITS_EXTENSIONS)):
                         files.append(os.path.normpath(entry.path))
         except OSError:
             continue
@@ -218,7 +220,7 @@ def _first_fits(folder):
         return None
     for entry in entries:
         if (entry.is_file(follow_symlinks=False)
-                and os.path.splitext(entry.name)[1].lower() in FITS_EXTENSIONS):
+                and has_fits_extension(entry.name, FITS_EXTENSIONS)):
             return os.path.normpath(entry.path)
     for entry in entries:
         if entry.is_dir(follow_symlinks=False):
@@ -233,8 +235,7 @@ def _file_obs_date(path):
     if not path:
         return None
     try:
-        from astropy.io import fits
-        value = fits.getheader(path, 0).get('DATE-OBS')
+        value = read_image_header(path).get('DATE-OBS')
         return datetime.strptime(str(value)[:10], '%Y-%m-%d').date()
     except Exception:
         return None
@@ -323,8 +324,9 @@ def drop_sibling_files(files, siblings, workers=HEADER_SCAN_WORKERS):
     data_collector.resolve_shared_directory_siblings()), in any of its roots.
     Their files belong to the report of that instrument, and are not missing
     from this one: this keeps only the files of the instrument, plus those
-    nobody owns. Order is kept. Every file is read once, primary header only,
-    no checksum, on `workers` threads (network mount).
+    nobody owns. Order is kept. Every file is read once, one header only (see
+    fits_io.image_header()), no checksum, on `workers` threads (network
+    mount).
 
     # NOTE: a file that cannot be opened or that has no INSTRUME is kept: its
     # owner cannot be told, so it stays in the survey of every instrument
@@ -333,8 +335,7 @@ def drop_sibling_files(files, siblings, workers=HEADER_SCAN_WORKERS):
     """
     def instrument_of(path):
         try:
-            from astropy.io import fits
-            return str(fits.getheader(path, 0).get('INSTRUME') or '').lower()
+            return str(read_image_header(path).get('INSTRUME') or '').lower()
         except Exception:
             return ''
 
@@ -355,8 +356,9 @@ def scan_headers(files, workers=HEADER_SCAN_WORKERS):
     under EXACTLY the ingestion's test (DataCollector.validate_data): not in
     the primary model and not in the model of the file's INSTRUME. `skipped`
     counts files without a usable INSTRUME (rejected at ingestion before any
-    key is looked at). Every file is read once, primary header only, no
-    checksum, on `workers` threads (network mount).
+    key is looked at). Every file is read once, one header only (see
+    fits_io.image_header()), no checksum, on `workers` threads (network
+    mount).
     """
     primary = DataCollector.get_primary_model()
     models = {}
@@ -370,8 +372,7 @@ def scan_headers(files, workers=HEADER_SCAN_WORKERS):
 
     def read(path):
         try:
-            from astropy.io import fits
-            header = fits.getheader(path, 0)
+            header = read_image_header(path)
             return path, set(header.keys()), str(header.get('INSTRUME') or '')
         except Exception:
             return path, None, ''

@@ -13,6 +13,7 @@ try:
     from .insertdb import InsertDB
     from .file_watcher import resolve_instrument_directories
     from .data_collector import resolve_exclusion_rules, find_excluded
+    from .fits_io import FITS_EXTENSIONS, has_fits_extension
 except ImportError:
     # Allow running this file directly without the package having been
     # installed, by putting the repo root on sys.path and importing lnapgdb
@@ -23,6 +24,7 @@ except ImportError:
     from lnapgdb.insertdb import InsertDB
     from lnapgdb.file_watcher import resolve_instrument_directories
     from lnapgdb.data_collector import resolve_exclusion_rules, find_excluded
+    from lnapgdb.fits_io import FITS_EXTENSIONS, has_fits_extension
 
 
 def default_check_date():
@@ -68,7 +70,7 @@ class DatabaseChecker:
         # database are not "missing"; see run().
         self.exclusion_rules = resolve_exclusion_rules(config)
         self.excluded_files = {}
-        self.extensions = extensions or {'.fits', '.fit', '.fts'}
+        self.extensions = extensions or set(FITS_EXTENSIONS)
 
         # Default to yesterday if no date is provided
         self.date = date or default_check_date()
@@ -86,8 +88,7 @@ class DatabaseChecker:
                         if entry.is_dir(follow_symlinks=False):
                             stack.append(entry.path)
                         elif entry.is_file(follow_symlinks=False):
-                            _, ext = os.path.splitext(entry.name)
-                            if ext.lower() in self.extensions:
+                            if has_fits_extension(entry.name, self.extensions):
                                 files.append(entry.path)
             except OSError as e:
                 print(f"Warning: Could not read directory {current_dir}: {e}")

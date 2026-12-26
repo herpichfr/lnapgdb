@@ -17,6 +17,7 @@ from typing import List
 
 try:
     from .sources import iter_instrument_directories, resolve_sources
+    from .fits_io import FITS_EXTENSIONS, has_fits_extension
 except ImportError:
     # Allow running this file directly without the package having been
     # installed, by putting the repo root on sys.path and importing lnapgdb
@@ -24,6 +25,7 @@ except ImportError:
     import sys
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from lnapgdb.sources import iter_instrument_directories, resolve_sources
+    from lnapgdb.fits_io import FITS_EXTENSIONS, has_fits_extension
 
 
 def resolve_instrument_directories(config):
@@ -64,7 +66,7 @@ class FileWatcher:
     ):
         if instrument and source:
             raise ValueError("instrument and source are mutually exclusive")
-        self.extensions = extensions or {'.fits', '.fit', '.fts'}
+        self.extensions = extensions or set(FITS_EXTENSIONS)
         self.poll_interval = poll_interval
         self.process_existing = process_existing
         self.state_file = Path(state_file).expanduser() if state_file else None
@@ -250,8 +252,7 @@ class FileWatcher:
                             stack.append(entry.path)
                         elif entry.is_file(follow_symlinks=False):
                             # Fast string suffix check before creating Path objects
-                            _, ext = os.path.splitext(entry.name)
-                            if ext.lower() in self.extensions:
+                            if has_fits_extension(entry.name, self.extensions):
                                 yield Path(entry.path), entry.stat().st_mtime
             except OSError:
                 continue
