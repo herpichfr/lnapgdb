@@ -351,5 +351,11 @@
         "mandatory": "n",
         "datatype": "boolean",
         "description": "Focal reducer used"
+    },
+    {
+        "colname": "FOCEXP",
+        "mandatory": "n",
+        "datatype": "boolean",
+        "description": "Focal expander used"
     }
 ]

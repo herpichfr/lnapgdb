@@ -1,0 +1,108 @@
+[
+    {
+        "colname": "INSTMODE",
+        "mandatory": "y",
+        "datatype": "string",
+        "description": "Technique used during the observation"
+    },
+    {
+        "colname": "FILTER",
+        "mandatory": "y",
+        "datatype": "string",
+        "description": "Filter name"
+    },
+    {
+        "colname": "CCDSERN",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "CCD serial number"
+    },
+    {
+        "colname": "DETECTOR",
+        "mandatory": "y",
+        "nullable": false,
+        "datatype": "string",
+        "description": "Name of the detector"
+    },
+    {
+        "colname": "CCDTEMP",
+        "mandatory": "n",
+        "datatype": "float",
+        "allowed_values": "range:-180,25",
+        "description": "CCD temperature (deg C)"
+    },
+    {
+        "colname": "PLATESCL",
+        "mandatory": "n",
+        "datatype": "float",
+        "allowed_values": "range:0,inf",
+        "description": "Plate scale in arcsec/pixel"
+    },
+    {
+        "colname": "FWHEEL",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Filter Wheel Model"
+    },
+    {
+        "colname": "SHUTTER",
+        "mandatory": "n",
+        "datatype": "string",
+        "allowed_values": "Open,Closed",
+        "description": "Shutter mode"
+    },
+    {
+        "colname": "RADESYS",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Reference system"
+    },
+    {
+        "colname": "INSTEMP",
+        "mandatory": "n",
+        "datatype": "float",
+        "allowed_values": "range:-180,25",
+        "description": "Instrument (cryostat) temperature (deg C)"
+    },
+    {
+        "colname": "M1TEMP",
+        "mandatory": "n",
+        "datatype": "float",
+        "allowed_values": "range:-60,60",
+        "description": "Primary mirror surface temperature (deg C)"
+    },
+    {
+        "colname": "M2TEMP",
+        "mandatory": "n",
+        "datatype": "float",
+        "allowed_values": "range:-60,60",
+        "description": "Secondary mirror surface temperature (deg C)"
+    },
+    {
+        "colname": "FOCUSOFF",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Telescope focus offset (mm)"
+    },
+    {
+        "colname": "PARANG",
+        "mandatory": "n",
+        "datatype": "float",
+        "allowed_values": "range:-180,180",
+        "description": "Parallactic angle at exposure start (deg)"
+    },
+    {
+        "colname": "DOMESLIT",
+        "mandatory": "n",
+        "datatype": "string",
+        "allowed_values": "Open,Closed",
+        "description": "Dome slit status"
+    },
+    {
+        "colname": "DOMETRK",
+        "mandatory": "n",
+        "datatype": "string",
+        "allowed_values": "Track,Stand",
+        "description": "Dome tracking state"
+    }
+]

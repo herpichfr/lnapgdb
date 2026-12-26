@@ -1,0 +1,17 @@
+KWS2026A,Mandatory,INSTRUME,Default,Example,Type,Nullable,Allowed_Values,Comment
+INSTMODE,y,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,robocam,splusinst",,PHOTOMETRY,String,TRUE,,Technique used during the observation
+FILTER,y,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,robocam,splusinst",,V,String,TRUE,,Filter name
+CCDSERN,n,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,robocam,splusinst",,Dummy SN,string,TRUE,,CCD serial number
+DETECTOR,y,"robocam,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,splusinst",,QHY600M,string,FALSE,,Name of the detector
+CCDTEMP,n,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,splusinst",,,float,TRUE,"range:-180,25",CCD temperature (deg C)
+PLATESCL,n,"cam1,cam2,cam4,cam3,coude,cassegrain,meade40,musicos,splusinst",,0.68,float,TRUE,"range:0,inf",Plate scale in arcsec/pixel
+FWHEEL,n,"robocam,splusinst",,CenterLine Filter Wheel,string,TRUE,,Filter Wheel Model
+SHUTTER,n,"sparc4,splusinst",,,string,TRUE,"Open,Closed",Shutter mode
+RADESYS,n,"sparc4,splusinst",,FK5,String,TRUE,,Reference system
+INSTEMP,n,splusinst,,-122.0,float,TRUE,"range:-180,25",Instrument (cryostat) temperature (deg C)
+M1TEMP,n,splusinst,,15.2,float,TRUE,"range:-60,60",Primary mirror surface temperature (deg C)
+M2TEMP,n,splusinst,,12.6,float,TRUE,"range:-60,60",Secondary mirror surface temperature (deg C)
+FOCUSOFF,n,splusinst,,-0.314,float,TRUE,,Telescope focus offset (mm)
+PARANG,n,splusinst,,-96.8,float,TRUE,"range:-180,180",Parallactic angle at exposure start (deg)
+DOMESLIT,n,splusinst,,Open,string,TRUE,"Open,Closed",Dome slit status
+DOMETRK,n,splusinst,,Track,string,TRUE,"Track,Stand",Dome tracking state

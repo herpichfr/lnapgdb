@@ -1,0 +1,58 @@
+[
+    {
+        "colname": "INSTMODE",
+        "mandatory": "y",
+        "datatype": "string",
+        "description": "Technique used during the observation"
+    },
+    {
+        "colname": "FILTER",
+        "mandatory": "y",
+        "datatype": "string",
+        "description": "Filter name"
+    },
+    {
+        "colname": "CCDSERN",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "CCD serial number"
+    },
+    {
+        "colname": "VBIN",
+        "mandatory": "n",
+        "datatype": "integer",
+        "description": "Vertical binning (pix)"
+    },
+    {
+        "colname": "HBIN",
+        "mandatory": "n",
+        "datatype": "integer",
+        "description": "Horizontal binning (pix)"
+    },
+    {
+        "colname": "CCDTEMP",
+        "mandatory": "n",
+        "datatype": "float",
+        "allowed_values": "range:-180,25",
+        "description": "CCD temperature (deg C)"
+    },
+    {
+        "colname": "RDNOISE",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Specifies the detector readout noise in electrons"
+    },
+    {
+        "colname": "ACSVRSN",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "S4ACS software version"
+    },
+    {
+        "colname": "DETECTOR",
+        "mandatory": "y",
+        "nullable": false,
+        "datatype": "string",
+        "description": "Name of the detector"
+    }
+]

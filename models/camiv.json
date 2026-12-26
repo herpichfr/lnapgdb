@@ -1,0 +1,51 @@
+[
+    {
+        "colname": "INSTMODE",
+        "mandatory": "y",
+        "datatype": "string",
+        "description": "Technique used during the observation"
+    },
+    {
+        "colname": "FILTER",
+        "mandatory": "y",
+        "datatype": "string",
+        "description": "Filter name"
+    },
+    {
+        "colname": "CCDSERN",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "CCD serial number"
+    },
+    {
+        "colname": "DETECTOR",
+        "mandatory": "y",
+        "nullable": false,
+        "datatype": "string",
+        "description": "Name of the detector"
+    },
+    {
+        "colname": "NDR",
+        "mandatory": "n",
+        "datatype": "integer",
+        "description": "Number of non-destructive reads"
+    },
+    {
+        "colname": "NACCUM",
+        "mandatory": "n",
+        "datatype": "integer",
+        "description": "Number of co-added accumulations"
+    },
+    {
+        "colname": "DIR",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Dither direction"
+    },
+    {
+        "colname": "OFFSET",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Dither offset"
+    }
+]

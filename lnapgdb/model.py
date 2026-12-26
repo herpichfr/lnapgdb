@@ -50,9 +50,10 @@ except ImportError:
 def build_models(db_schema):
     """
     Build a fresh declarative Base and the PrimaryTable/Sparc4/Echarpe/
-    Robocam/Cam1/Cam2/Cam4 classes bound to the given schema. Each call
-    creates its own Base, so calling this more than once (e.g. with different
-    schemas) does not collide with a previous call's table/mapper registry.
+    Robocam/Cam1/Cam2/Cam4/Cam3/Coude/Cassegrain/LhiresIII/Meade40/Musicos/
+    CamIV/SplusInst classes bound to the given schema. Each call creates its own Base,
+    so calling this more than once (e.g. with different schemas) does not
+    collide with a previous call's table/mapper registry.
     """
     Base = declarative_base()
 
@@ -184,6 +185,94 @@ def build_models(db_schema):
             'polymorphic_identity': 'cam4'
         }
 
+    class Cam3(PrimaryTable):
+        __tablename__ = 'cam3'
+        __table_args__ = {'schema': db_schema}
+
+        id = Column(Integer, ForeignKey(f'{db_schema}.primary_table.id',
+                                        ondelete='CASCADE'), primary_key=True)
+
+        __mapper_args__ = {
+            'polymorphic_identity': 'cam3'
+        }
+
+    class Coude(PrimaryTable):
+        __tablename__ = 'coude'
+        __table_args__ = {'schema': db_schema}
+
+        id = Column(Integer, ForeignKey(f'{db_schema}.primary_table.id',
+                                        ondelete='CASCADE'), primary_key=True)
+
+        __mapper_args__ = {
+            'polymorphic_identity': 'coude'
+        }
+
+    class Cassegrain(PrimaryTable):
+        __tablename__ = 'cassegrain'
+        __table_args__ = {'schema': db_schema}
+
+        id = Column(Integer, ForeignKey(f'{db_schema}.primary_table.id',
+                                        ondelete='CASCADE'), primary_key=True)
+
+        __mapper_args__ = {
+            'polymorphic_identity': 'cassegrain'
+        }
+
+    class LhiresIII(PrimaryTable):
+        __tablename__ = 'lhiresiii'
+        __table_args__ = {'schema': db_schema}
+
+        id = Column(Integer, ForeignKey(f'{db_schema}.primary_table.id',
+                                        ondelete='CASCADE'), primary_key=True)
+
+        __mapper_args__ = {
+            'polymorphic_identity': 'lhiresiii'
+        }
+
+    class Meade40(PrimaryTable):
+        __tablename__ = 'meade40'
+        __table_args__ = {'schema': db_schema}
+
+        id = Column(Integer, ForeignKey(f'{db_schema}.primary_table.id',
+                                        ondelete='CASCADE'), primary_key=True)
+
+        __mapper_args__ = {
+            'polymorphic_identity': 'meade40'
+        }
+
+    class Musicos(PrimaryTable):
+        __tablename__ = 'musicos'
+        __table_args__ = {'schema': db_schema}
+
+        id = Column(Integer, ForeignKey(f'{db_schema}.primary_table.id',
+                                        ondelete='CASCADE'), primary_key=True)
+
+        __mapper_args__ = {
+            'polymorphic_identity': 'musicos'
+        }
+
+    class CamIV(PrimaryTable):
+        __tablename__ = 'camiv'
+        __table_args__ = {'schema': db_schema}
+
+        id = Column(Integer, ForeignKey(f'{db_schema}.primary_table.id',
+                                        ondelete='CASCADE'), primary_key=True)
+
+        __mapper_args__ = {
+            'polymorphic_identity': 'camiv'
+        }
+
+    class SplusInst(PrimaryTable):
+        __tablename__ = 'splusinst'
+        __table_args__ = {'schema': db_schema}
+
+        id = Column(Integer, ForeignKey(f'{db_schema}.primary_table.id',
+                                        ondelete='CASCADE'), primary_key=True)
+
+        __mapper_args__ = {
+            'polymorphic_identity': 'splusinst'
+        }
+
     return SimpleNamespace(
         Base=Base,
         PrimaryTable=PrimaryTable,
@@ -193,6 +282,14 @@ def build_models(db_schema):
         Cam1=Cam1,
         Cam2=Cam2,
         Cam4=Cam4,
+        Cam3=Cam3,
+        Coude=Coude,
+        Cassegrain=Cassegrain,
+        LhiresIII=LhiresIII,
+        Meade40=Meade40,
+        Musicos=Musicos,
+        CamIV=CamIV,
+        SplusInst=SplusInst,
     )
 
 
@@ -406,6 +503,31 @@ def _sync_ccdtemp(conn, db_schema):
         print('No integer "CCDTEMP" column found: nothing to retype.')
 
 
+def _sync_platescl(conn, db_schema):
+    """
+    Drop NOT NULL from "PLATESCL", on the open transaction `conn`, in every
+    base table of db_schema where it is still NOT NULL. The table set is read
+    from information_schema, not hardcoded: cam1, cam2 and cam4 qualify today.
+
+    Idempotent: a second run finds no NOT NULL "PLATESCL" and executes nothing.
+    """
+    tables = conn.execute(text(
+        'SELECT c.table_name FROM information_schema.columns c '
+        'JOIN information_schema.tables t '
+        'ON t.table_schema = c.table_schema AND t.table_name = c.table_name '
+        "WHERE c.table_schema = :schema AND t.table_type = 'BASE TABLE' "
+        "AND c.column_name = 'PLATESCL' "
+        "AND c.is_nullable = 'NO' "
+        'ORDER BY c.table_name'), {'schema': db_schema}).scalars().all()
+    for name in tables:
+        statement = (f'ALTER TABLE {db_schema}.{_quote_ident(name)} '
+                     f'ALTER COLUMN "PLATESCL" DROP NOT NULL;')
+        print(f"Executing: {statement}")
+        conn.execute(text(statement))
+    if not tables:
+        print('No NOT NULL "PLATESCL" column found: nothing to change.')
+
+
 def sync_schema(engine, db_schema):
     """
     Idempotently bring an existing primary_table up to date with the models,
@@ -434,6 +556,12 @@ def sync_schema(engine, db_schema):
       existing column. Values are preserved; the tables are found in
       information_schema, not hardcoded. Skipped per table if the column is
       already double precision/real/numeric.
+    - add the boolean "FOCEXP" column (focal expander used) to primary_table:
+      nullable and without a database default, as create_all made "FOCRED".
+      Idempotent.
+    - drop NOT NULL from "PLATESCL" in every table of the schema where it is
+      still NOT NULL (cam1, cam2, cam4): the models made it nullable. The
+      tables are found in information_schema, not hardcoded. Idempotent.
     """
     alter_statements = [
         f'ALTER TABLE {db_schema}.primary_table ADD COLUMN IF NOT EXISTS ra_deg  double precision;',
@@ -446,6 +574,7 @@ def sync_schema(engine, db_schema):
         f'USING CASE WHEN "UTDATE" = -99 THEN NULL ELSE "UTDATE"::text END; '
         f'END IF; END $$;',
         f'ALTER TABLE {db_schema}.primary_table ALTER COLUMN "EQUINOX" DROP NOT NULL;',
+        f'ALTER TABLE {db_schema}.primary_table ADD COLUMN IF NOT EXISTS "FOCEXP" boolean;',
     ]
     index_statements = [
         f'CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_primary_table_ra_deg  ON {db_schema}.primary_table (ra_deg);',
@@ -458,6 +587,7 @@ def sync_schema(engine, db_schema):
             conn.execute(text(statement))
         _sync_file_identity(conn, db_schema)
         _sync_ccdtemp(conn, db_schema)
+        _sync_platescl(conn, db_schema)
 
     # NOTE: CREATE INDEX CONCURRENTLY cannot run inside a transaction block,
     # so it needs a connection with autocommit rather than the default
@@ -469,7 +599,8 @@ def sync_schema(engine, db_schema):
             conn.execute(text(statement))
 
     print("Schema sync complete: ra_deg/dec_deg columns and indexes are present, UTDATE is varchar, EQUINOX is nullable, "
-          "FILENAME is not unique, raw_path is unique, CCDTEMP is double precision.")
+          "FILENAME is not unique, raw_path is unique, CCDTEMP is double precision, FOCEXP is present, "
+          "PLATESCL is nullable.")
 
 
 def backfill_coords(engine, db_schema, batch_size=5000):
@@ -594,7 +725,10 @@ def main():
 
     # Add columns from JSON files to each table class
     for table_class in [models.PrimaryTable, models.Sparc4, models.Echarpe,
-                        models.Robocam, models.Cam1, models.Cam2, models.Cam4]:
+                        models.Robocam, models.Cam1, models.Cam2, models.Cam4,
+                        models.Cam3, models.Coude, models.Cassegrain,
+                        models.LhiresIII, models.Meade40, models.Musicos,
+                        models.CamIV, models.SplusInst]:
         add_columns_from_json(table_class)
         print(f"Added columns from JSON for table: {table_class.__tablename__}")
 

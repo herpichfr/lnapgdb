@@ -55,3 +55,4 @@ CHECKSUM,y,primary,,B5445389D6586A3E,String,FALSE,,HDU checksum
 DATASUM,y,primary,,0265279410,String,FALSE,,Data unit checksum
 COMMENT,n,primary,,Any comment,String,TRUE,,
 FOCRED,n,primary,,FALSE,boolean,TRUE,,Focal reducer used
+FOCEXP,n,primary,,FALSE,boolean,TRUE,,Focal expander used

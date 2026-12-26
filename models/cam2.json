@@ -113,7 +113,6 @@
     {
         "colname": "PLATESCL",
         "mandatory": "n",
-        "nullable": false,
         "datatype": "float",
         "allowed_values": "range:0,inf",
         "description": "Plate scale in arcsec/pixel"
