@@ -67,10 +67,18 @@
       "raw_data_directory": "$ROBOCAM_PATH",
       "failed_directory": "$ROBOCAM_FAILED_PATH",
       "model_name": "robocam.json"
+    },
+    "splusinst": {
+      "name": "SPLUSINST",
+      "description": "S-PLUS wide-field camera (T80Cam) of the T80S telescope at Cerro Tololo",
+      "raw_data_directory": "$SPLUSINST_PATH",
+      "failed_directory": "$SPLUSINST_FAILED_PATH",
+      "model_name": "splusinst.json",
+      "legacy": true
     }
   },
 
   "reporting": {
-    "instruments": ["sparc4", "cam1", "cam2", "cam4"]
+    "instruments": ["sparc4", "cam1", "cam2", "cam4", "splusinst"]
   }
 }

@@ -404,6 +404,34 @@ systemctl --user enable --now lnapgdb-ingest-report.timer
 systemctl --user list-timers lnapgdb-ingest-report.timer
 ```
 
+### T80S raw downloader (`resources/get_raw_T80S_imgs.sh`)
+
+Fetches the T80S raw frames of an object for the given nights from the T80S
+server (`jgetlist.py` query over ssh, files pulled with scp), with the bias
+frames of that night and the previous nine and the skyflats closest in time
+for the observed filters. Frames copied into the archive (`$SPLUSINST_PATH`)
+have their headers converted in place to the `splusinst` model
+(`resources/adapt_data_t80s.py`) and are then ingested into `dev` in a
+transient systemd unit (logs in `~/logs/t80s_header_convert.log` and
+`~/logs/lnapgdb_ingest_splusinst/`). A download into another directory
+(`-d`) is neither converted nor ingested.
+
+Site settings are read from `credentials/env.sh` (never committed):
+
+| variable | meaning |
+|---|---|
+| `T80S_REMOTE` | ssh host (alias in `~/.ssh/config`) of the T80S server |
+| `T80S_REMOTE_ENV` | shell commands run on the server before `jgetlist.py` (its config and environment) |
+| `T80S_REMOTE_IMAGES` | root of the night folders of raw images on the server |
+| `SPLUSINST_PATH` | local T80S raw archive (also the `splusinst` raw directory) |
+| `LNAPGDB_PYTHON` | Python interpreter with lnapgdb installed |
+| `LNAPGDB_TMPDIR` | `TMPDIR` of the ingestion unit |
+
+```bash
+resources/get_raw_T80S_imgs.sh -o MC0087 -n 20261024            # one night
+resources/get_raw_T80S_imgs.sh -o MC0087 -l nights.txt --dry-run # list only
+```
+
 ### Tests
 
 ```bash
