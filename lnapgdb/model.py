@@ -28,7 +28,8 @@ from json import load
 from datetime import datetime, timezone
 from sqlalchemy import (
     create_engine, func, Column, Integer, String, Float,
-    ForeignKey, Date, DateTime, Boolean, Numeric, Index, text
+    ForeignKey, Date, DateTime, Boolean, Numeric, Index, text,
+    SmallInteger, Text, PrimaryKeyConstraint
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.engine import URL
@@ -54,6 +55,8 @@ def build_models(db_schema):
     CamIV/SplusInst/Steles classes bound to the given schema. Each call creates its own Base,
     so calling this more than once (e.g. with different schemas) does not
     collide with a previous call's table/mapper registry.
+    NotArchived, the list of files that were not ingested, is built too: it
+    is a stand-alone table, not an instrument.
     """
     Base = declarative_base()
 
@@ -284,6 +287,22 @@ def build_models(db_schema):
             'polymorphic_identity': 'steles'
         }
 
+    # NOTE: not an instrument table: no id, no foreign key, no JSON model. It
+    # is filled by lnapgdb.not_archived and is not part of the archive views.
+    class NotArchived(Base):
+        __tablename__ = 'not_archived'
+        __table_args__ = (
+            PrimaryKeyConstraint('location', 'name'),
+            {'schema': db_schema},
+        )
+
+        name = Column(Text, nullable=False)
+        location = Column(Text, nullable=False)
+        year = Column(SmallInteger, nullable=True)
+        month = Column(SmallInteger, nullable=True)
+        day = Column(SmallInteger, nullable=True)
+        reason = Column(Text, nullable=False)
+
     return SimpleNamespace(
         Base=Base,
         PrimaryTable=PrimaryTable,
@@ -302,6 +321,7 @@ def build_models(db_schema):
         CamIV=CamIV,
         SplusInst=SplusInst,
         Steles=Steles,
+        NotArchived=NotArchived,
     )
 
 

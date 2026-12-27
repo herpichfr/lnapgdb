@@ -31,6 +31,7 @@ try:
     from .insertdb import InsertDB
     from .file_watcher import FileWatcher
     from .sources import resolve_sources
+    from . import not_archived
     # from .database_checker import DatabaseChecker
 except ImportError:
     # Allow running this file directly (e.g. `python3 observation_manager.py`)
@@ -43,6 +44,7 @@ except ImportError:
     from lnapgdb.insertdb import InsertDB
     from lnapgdb.file_watcher import FileWatcher
     from lnapgdb.sources import resolve_sources
+    from lnapgdb import not_archived
 
 
 def parse_arguments():
@@ -220,6 +222,10 @@ def record_ingest_issues(manager, mode, db_schema, collector,
     supplies last_insert_failures, and is None when no insertion was attempted.
     `insert_error` is the exception raised by the insertion step, if any.
 
+    The same refusals are recorded in the not_archived table (see
+    lnapgdb.not_archived), in test_images mode too since it inserts for real,
+    and the rows of the files inserted now are removed from it.
+
     # NOTE: Never raises. This is bookkeeping for a report and must not be
     # able to stop or fail an ingestion.
     """
@@ -306,6 +312,12 @@ def record_ingest_issues(manager, mode, db_schema, collector,
                                        default=str) + '\n')
     except Exception as e:
         manager.logger.error(f"Could not record ingest issues: {e}")
+
+    not_archived.record_cycle(
+        db_schema, getattr(collector, 'last_results', []),
+        insert_failures=getattr(inserter, 'last_insert_failures', []),
+        insert_error=insert_error,
+        engine=getattr(inserter, 'engine', None), logger=manager.logger)
 
 
 class ObservationManager:

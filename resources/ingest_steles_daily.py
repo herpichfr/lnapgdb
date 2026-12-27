@@ -9,7 +9,8 @@ resources/adapt_data_steles.py and then ingested with
 lnapgdb.observation_manager (--test mode, on that explicit list of files). The
 database is queried again at the end: a converted frame without a row is a
 failure. A file modified less than --settle-minutes ago is left for the next
-run, since it may still be being copied.
+run, since it may still be being copied. The frames the converter skips or
+fails on are recorded in the not_archived table (see lnapgdb.not_archived).
 
 Why not the watcher service (lnapgdb-ingest@): the frames must be converted
 BEFORE they are ingested, and the watcher ingests continuously through its
@@ -47,6 +48,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO_ROOT), str(REPO_ROOT / 'resources')]
 
 import adapt_data_steles as converter  # noqa: E402
+from lnapgdb import not_archived  # noqa: E402
 from lnapgdb.log_utils import (  # noqa: E402
     ensure_not_root, get_log_dir, setup_logging)
 from lnapgdb.model import get_db_credentials  # noqa: E402
@@ -180,13 +182,21 @@ def run(args, logger, log_dir):
     if not new:
         logger.info('nothing new')
 
-    outcomes = {}
+    outcomes, refused = {}, []
     for path in new:
         outcome, reason = converter.process_file(
             path, apply=not args.dry_run)[:2]
         outcomes[path] = outcome
         logger.log(logging.ERROR if outcome == 'FAIL' else logging.INFO,
                    '\t'.join(filter(None, (outcome, path, reason))))
+        if outcome not in INGESTIBLE:
+            refused.append((path, f'conversion {outcome}: {reason}'))
+
+    if not args.dry_run:
+        not_archived.update(
+            args.db_schema,
+            (not_archived.make_row(*entry) for entry in refused),
+            logger=logger)
 
     files = ingestible_files(outcomes)
     codes, missing = [], []

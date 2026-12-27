@@ -103,6 +103,11 @@ def job(tmp_path, monkeypatch):
                         lambda schema: list(state.rows))
     monkeypatch.setattr(daily.converter, 'process_file', process_file)
     monkeypatch.setattr(daily.subprocess, 'run', run)
+    # NOTE: libpq does not go through the socket guard of conftest.
+    state.refused = []
+    monkeypatch.setattr(
+        daily.not_archived, 'update',
+        lambda schema, rows, **kwargs: state.refused.extend(rows))
     return state
 
 
@@ -128,6 +133,10 @@ def test_failed_conversion_is_not_ingested(job):
     job.outcomes['good'] = 'FAIL'
     assert daily.main([]) == 1
     assert job.batches == [[job.paths['more']]]
+    [row] = job.refused
+    assert (row['name'], row['year'], row['month'], row['day']) == (
+        'good.fits', 2026, 12, 27)
+    assert row['reason'].startswith('conversion FAIL:')
 
 
 def test_file_missing_after_ingestion(job):

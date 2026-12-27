@@ -290,6 +290,49 @@ to `~/logs/steles_daily_ingest.log`; the log of `observation_manager` goes to
 of `config/config.json` is accepted only with `--dry-run`, because
 `observation_manager` writes to the schema set in that file.
 
+### Files not archived (`not_archived` table)
+
+`<schema>.not_archived` lists the files that were seen but not ingested, for
+whatever reason (rejected, excluded as test/focus/bad, corrupted, duplicate
+`.fits`/`.fits.gz`, refused by the database), so that the raw data can be
+sanitised later without searching the logs. Text files and observers' notes
+(`.txt`, `.log`, `.cfg`, documents, editor leftovers, files with no extension)
+are left out. The table is for background queries only: no archive view or web
+page exposes it.
+
+Columns: `name`, `location` (directory), `year`, `month`, `day` (of the night,
+empty when it cannot be told) and `reason`; one row per (`location`, `name`),
+holding the latest reason.
+
+Create it once per schema, before the first run (`python -m lnapgdb.model -s
+dev`). `observation_manager` (service and `--test_images` runs),
+`retry_missing` and the STELES daily job then feed it as they run, and remove
+the rows of the files they ingest. A failure to write it is only a warning.
+What was logged before, or by the other sync tools, is loaded by hand:
+
+```bash
+python -m lnapgdb.not_archived load-issues --dir ~/logs/ingest_issues
+python -m lnapgdb.not_archived load-pipeline \
+    --state ~/ze060_pipeline_db/pipeline_state.db --logs ~/logs/ze060_pipeline
+python -m lnapgdb.not_archived load-legacy --state ~/legacy_sync_db/legacy_sync.db
+python -m lnapgdb.not_archived prune   # drop the files now in primary_table
+```
+
+`load-issues` leaves out, and removes from the table, the logged files that no
+longer exist (e.g. renamed by a later sync). Files under a mount that does not
+answer or is not mounted are kept. `--no-exists-check` skips the check.
+
+Each command takes `--schema` (the `db_schema` of `config/config.json`
+overrides it) and `--dry-run`, which prints the counts and five sample rows
+without connecting to the database. Every load ends with a prune.
+
+```sql
+SELECT reason, count(*) FROM dev.not_archived GROUP BY reason ORDER BY 2 DESC;
+```
+
+A file that no tool ever lists (for instance a `.fits.gz` in a raw root that
+only the watcher reads) has no row.
+
 ### 📧 Daily ingestion report
 
 `python -m lnapgdb.ingest_report` (or `lnapgdb-ingest-report`) builds the

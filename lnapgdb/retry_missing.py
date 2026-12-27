@@ -15,7 +15,8 @@ as failures. Files that still fail after the retry are written back to the same
 missing-files log (so a following run only has to deal with what's actually
 still missing), with the reasons appended to a companion ``*.errors.log``
 file. Once every file has been ingested successfully, the missing-files log
-is renamed to ``*.resolved``.
+is renamed to ``*.resolved``. Files that are not ingested are also recorded in
+the not_archived table (see lnapgdb.not_archived).
 
 Usage:
 python3 -m lnapgdb.retry_missing --date 20260812 --db_schema prod
@@ -33,6 +34,7 @@ try:
     from .data_collector import DataCollector
     from .insertdb import InsertDB
     from .database_checker import default_check_date, missing_log_path
+    from . import not_archived
 except ImportError:
     # Allow running this file directly without the package having been
     # installed, by putting the repo root on sys.path and importing lnapgdb
@@ -43,6 +45,7 @@ except ImportError:
     from lnapgdb.data_collector import DataCollector
     from lnapgdb.insertdb import InsertDB
     from lnapgdb.database_checker import default_check_date, missing_log_path
+    from lnapgdb import not_archived
 
 
 def parse_arguments():
@@ -89,6 +92,12 @@ def write_retry_errors(missing_log, failures, logger):
         logger.error(f"Failed writing retry error log ({errors_log}): {e}")
 
 
+def not_ingested(filepath, reason):
+    """A DataCollector.last_results entry for a file it gave no result for."""
+    return {'file': filepath, 'valid': False, 'excluded': False,
+            'reason': reason, 'issues': []}
+
+
 def main():
     ensure_not_root()
 
@@ -109,6 +118,7 @@ def main():
 
     # 1. Read and validate missing files
     files_to_process = []
+    results, insert_failures = [], []  # for the not_archived table
     with open(missing_log, 'r', encoding='utf-8') as f:
         for line in f:
             filepath = line.strip()
@@ -116,9 +126,12 @@ def main():
                 files_to_process.append(filepath)
             elif filepath:
                 logger.warning(f"File no longer exists on disk: {filepath}")
+                results.append(
+                    not_ingested(filepath, 'file no longer exists on disk'))
 
     if not files_to_process:
         logger.info(f"No valid files to process from {missing_log}. Exiting.")
+        not_archived.record_cycle(args.db_schema, results, logger=logger)
         return
 
     logger.info(
@@ -156,7 +169,12 @@ def main():
         except Exception as e:
             logger.error(f"Error collecting metadata for '{filepath}': {e}")
             still_failed.append((filepath, f"Metadata collection error: {e}"))
+            results.append(
+                not_ingested(filepath, f"Metadata collection error: {e}"))
             continue
+
+        results.extend(collector.last_results
+                       or [not_ingested(filepath, "No metadata collected")])
 
         if p_df.empty and collector.outcome_counts()['excluded']:
             # NOTE: not a failure and not retried: an exclusion rule of the
@@ -178,7 +196,13 @@ def main():
         except Exception as e:
             logger.error(f"Critical error inserting '{filepath}': {e}")
             still_failed.append((filepath, f"Insertion exception: {e}"))
+            insert_failures.append({
+                'file': filepath,
+                'reason': (str(e).strip().splitlines()
+                           or [type(e).__name__])[0]})
             continue
+
+        insert_failures.extend(db_inserter.last_insert_failures)
 
         if inserted:
             logger.info(f"✅ Successfully re-ingested: {filepath}")
@@ -193,6 +217,10 @@ def main():
         f"files. Excluded by rule: {len(excluded)}. "
         f"Still missing: {len(still_failed)}."
     )
+
+    not_archived.record_cycle(
+        args.db_schema, results, insert_failures=insert_failures,
+        engine=db_inserter.engine, logger=logger)
 
     # 4. Record the outcome so a future database_checker/retry_missing run
     # only has to deal with what's actually still missing.
