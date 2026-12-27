@@ -1,0 +1,413 @@
+[
+    {
+        "colname": "INSTMODE",
+        "mandatory": "y",
+        "datatype": "string",
+        "description": "Technique used during the observation"
+    },
+    {
+        "colname": "DETECTOR",
+        "mandatory": "y",
+        "nullable": false,
+        "datatype": "string",
+        "description": "Name of the detector"
+    },
+    {
+        "colname": "CCDTEMP",
+        "mandatory": "n",
+        "datatype": "float",
+        "allowed_values": "range:-180,25",
+        "description": "CCD temperature (deg C)"
+    },
+    {
+        "colname": "NEXTEND",
+        "mandatory": "n",
+        "datatype": "integer",
+        "description": "Number of extensions"
+    },
+    {
+        "colname": "SOFTVER",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Software version"
+    },
+    {
+        "colname": "HDR_REV",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Header revision"
+    },
+    {
+        "colname": "UTSHUT",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Shutter open time, local time (America/Santiago)"
+    },
+    {
+        "colname": "DARKTIME",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Dark time (s)"
+    },
+    {
+        "colname": "INTEG",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Integrator time (usec)"
+    },
+    {
+        "colname": "CCDSUM",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Binning in x y"
+    },
+    {
+        "colname": "NAMPSXY",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Number of amplifiers in x y"
+    },
+    {
+        "colname": "NAMPS",
+        "mandatory": "n",
+        "datatype": "integer",
+        "description": "Number of amplifiers"
+    },
+    {
+        "colname": "NCCDS",
+        "mandatory": "n",
+        "datatype": "integer",
+        "description": "Number of CCDs"
+    },
+    {
+        "colname": "FRAMTIME",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Detector read time (s)"
+    },
+    {
+        "colname": "PIXSIZE1",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Unbinned pixel size for axis 1 (microns)"
+    },
+    {
+        "colname": "PIXSIZE2",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Unbinned pixel size for axis 2 (microns)"
+    },
+    {
+        "colname": "DEWAR",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Dewar identification"
+    },
+    {
+        "colname": "CONTROLR",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Controller identification"
+    },
+    {
+        "colname": "DHETEMP",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Electronics temperature (deg C)"
+    },
+    {
+        "colname": "NECKTEMP",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Fill neck temperature (deg C)"
+    },
+    {
+        "colname": "CCDTEM",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "CCD temperature (deg C), as written by STELES (copied to CCDTEMP)"
+    },
+    {
+        "colname": "HEATER",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Heater (V)"
+    },
+    {
+        "colname": "DHELVP",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "+16 V power supply (V)"
+    },
+    {
+        "colname": "DHELVN",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "-16 V power supply (V)"
+    },
+    {
+        "colname": "DHEHVP",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "36 V power supply (V)"
+    },
+    {
+        "colname": "DEWPRESS",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Dewar pressure (gauge 1)"
+    },
+    {
+        "colname": "FIRMWARE",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Timing board lod software"
+    },
+    {
+        "colname": "TEMPENV",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Environment temperature (deg C)"
+    },
+    {
+        "colname": "ST_CHNNL",
+        "mandatory": "n",
+        "datatype": "string",
+        "allowed_values": "BLUE,RED",
+        "description": "STELES channel (arm): BLUE or RED"
+    },
+    {
+        "colname": "ST_KPRSM",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "K-prism position (deg)"
+    },
+    {
+        "colname": "ST_KPRSV",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "K-prism speed (deg/s)"
+    },
+    {
+        "colname": "ST_SLITW",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Slit width"
+    },
+    {
+        "colname": "ST_SLITH",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Slit height"
+    },
+    {
+        "colname": "ST_FOCUS",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Focus relay position (mm)"
+    },
+    {
+        "colname": "CAL_MIRR",
+        "mandatory": "n",
+        "datatype": "boolean",
+        "description": "Calibration mirror in the beam (T=in/F=out)"
+    },
+    {
+        "colname": "CAL_SHUT",
+        "mandatory": "n",
+        "datatype": "boolean",
+        "description": "Calibration shutter (T=open/F=closed)"
+    },
+    {
+        "colname": "CAL_HLGN",
+        "mandatory": "n",
+        "datatype": "boolean",
+        "description": "Halogen lamp (T=on/F=off)"
+    },
+    {
+        "colname": "CAL_DEUT",
+        "mandatory": "n",
+        "datatype": "boolean",
+        "description": "Deuterium lamp (T=on/F=off)"
+    },
+    {
+        "colname": "CAL_THAR",
+        "mandatory": "n",
+        "datatype": "boolean",
+        "description": "ThAr lamp (T=on/F=off)"
+    },
+    {
+        "colname": "CAL_Q20W",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Quartz 20W lamp status (unreliable, same value in every frame)"
+    },
+    {
+        "colname": "ID",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "ID"
+    },
+    {
+        "colname": "OBSERVAT",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Origin of data (observatory)"
+    },
+    {
+        "colname": "INSTRUM",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Instrument, as written by STELES (copied to INSTRUME)"
+    },
+    {
+        "colname": "MJD",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "MJD at exposure start, from DATE-OBS (original in HIERARCH ORIG MJD)"
+    },
+    {
+        "colname": "JD",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "JD of observation start (old header template only)"
+    },
+    {
+        "colname": "DATEOBS",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Date of TCS coords (old header template only)"
+    },
+    {
+        "colname": "CHANNEL",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "STELES channel (old header template only)"
+    },
+    {
+        "colname": "UT",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "UT of the TCS coordinates"
+    },
+    {
+        "colname": "OBSRA",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "RA of the object (HH:MM:SS)"
+    },
+    {
+        "colname": "OBSDEC",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Dec of the object (DD:MM:SS)"
+    },
+    {
+        "colname": "TELRA",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "RA of the telescope (HH:MM:SS)"
+    },
+    {
+        "colname": "TELDEC",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Dec of the telescope (DD:MM:SS)"
+    },
+    {
+        "colname": "EPOCH",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Epoch of the coordinates (copied to EQUINOX)"
+    },
+    {
+        "colname": "HA",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Hour angle (copied to TCSHA)"
+    },
+    {
+        "colname": "SIDEREAL",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Sidereal time (copied to LST)"
+    },
+    {
+        "colname": "TELAZ",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Telescope azimuth (deg)"
+    },
+    {
+        "colname": "TELEL",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Telescope elevation (deg)"
+    },
+    {
+        "colname": "ZD",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Zenith distance (deg)"
+    },
+    {
+        "colname": "IPA",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Instrument position angle (deg)"
+    },
+    {
+        "colname": "PARALL",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Parallactic angle (deg)"
+    },
+    {
+        "colname": "M3POS",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "M3 position"
+    },
+    {
+        "colname": "WDATE",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Weather data date"
+    },
+    {
+        "colname": "WINDSP",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Wind speed"
+    },
+    {
+        "colname": "WINDIR",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Wind direction (deg)"
+    },
+    {
+        "colname": "OUTTEMP",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Outside temperature (deg C) (copied to EXTTEMP)"
+    },
+    {
+        "colname": "INTTEMP",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Inside temperature (deg C)"
+    },
+    {
+        "colname": "ATPRESS",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Atmospheric pressure (mb) (copied to PRESSURE)"
+    },
+    {
+        "colname": "SEEING",
+        "mandatory": "n",
+        "datatype": "float",
+        "description": "Seeing monitor (arcsec); -1 = no measurement"
+    }
+]

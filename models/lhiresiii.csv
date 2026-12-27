@@ -1,10 +1,10 @@
 KWS2026A,Mandatory,INSTRUME,Default,Example,Type,Nullable,Allowed_Values,Comment
-INSTMODE,y,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,robocam,splusinst",,PHOTOMETRY,String,TRUE,,Technique used during the observation
+INSTMODE,y,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,robocam,splusinst,steles",,PHOTOMETRY,String,TRUE,,Technique used during the observation
 FILTER,y,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,robocam,splusinst",,V,String,TRUE,,Filter name
 CCDSERN,n,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,robocam,splusinst",,Dummy SN,string,TRUE,,CCD serial number
 VBIN,n,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos",,1,integer,TRUE,,Vertical binning (pix)
 HBIN,n,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos",,1,integer,TRUE,,Horizontal binning (pix)
-CCDTEMP,n,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,splusinst",,,float,TRUE,"range:-180,25",CCD temperature (deg C)
+CCDTEMP,n,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,splusinst,steles",,,float,TRUE,"range:-180,25",CCD temperature (deg C)
 RDNOISE,n,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos",,10.1,Float,TRUE,,Specifies the detector readout noise in electrons
 ACSVRSN,n,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos",,,string,TRUE,,S4ACS software version
-DETECTOR,y,"robocam,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,splusinst",,QHY600M,string,FALSE,,Name of the detector
+DETECTOR,y,"robocam,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,splusinst,steles",,QHY600M,string,FALSE,,Name of the detector

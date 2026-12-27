@@ -7,7 +7,8 @@ import contextlib
 
 from sqlalchemy import Boolean
 
-from lnapgdb.model import add_columns_from_json, build_models, sync_schema
+from lnapgdb.model import (_sync_telfocus, add_columns_from_json,
+                           build_models, sync_schema)
 
 SCHEMA = 'scratch'
 ADD_FOCEXP = ('ALTER TABLE scratch.primary_table ADD COLUMN IF NOT EXISTS '
@@ -102,3 +103,39 @@ def test_added_focexp_column_matches_the_model():
         assert column.nullable
         assert column.default is None and column.server_default is None
         assert not column.unique
+
+
+class TelfocusConn:
+    """
+    Connection stand-in for _sync_telfocus: answers the TELFOCUS catalog query
+    with the tables where it is integer, and records every statement.
+    """
+
+    def __init__(self, integer):
+        self.integer = set(integer)
+        self.statements = []
+
+    def execute(self, statement, params=None):
+        sql = str(statement)
+        if "c.column_name = 'TELFOCUS'" in sql:
+            assert params == {'schema': SCHEMA}
+            return Result(sorted(self.integer))
+        self.statements.append(sql)
+        return Result()
+
+
+def telfocus_statement(table):
+    return (f'ALTER TABLE scratch."{table}" ALTER COLUMN "TELFOCUS" '
+            f'TYPE double precision USING "TELFOCUS"::double precision;')
+
+
+def test_sync_telfocus_retypes_integer_column():
+    conn = TelfocusConn(integer=['sparc4'])
+    _sync_telfocus(conn, SCHEMA)
+    assert conn.statements == [telfocus_statement('sparc4')]
+
+
+def test_sync_telfocus_second_run_executes_nothing():
+    conn = TelfocusConn(integer=[])
+    _sync_telfocus(conn, SCHEMA)
+    assert conn.statements == []

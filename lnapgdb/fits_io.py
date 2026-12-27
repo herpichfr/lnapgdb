@@ -39,6 +39,15 @@ def image_header(hdul):
     EXTEND is a card of the primary header only, so the image header of a
     compressed file never has it: it is then taken from HDU0 (in a copy; the
     HDU is left alone).
+
+    Multi-extension raw frames (e.g. SOAR/STELES) have an empty primary that
+    carries all the keywords, followed by one plain ImageHDU per amplifier.
+    When HDU1 is such an ImageHDU, the header returned is a copy of HDU0 in
+    which NAXIS and every NAXISn are those of the first ImageHDU of hdul[1:]
+    that has NAXIS >= 1 (the main data extension). Everything else, CHECKSUM,
+    DATASUM and BITPIX included, stays as in HDU0. HDU0 is left alone. If no
+    such extension exists, HDU0's header is returned. No pixel is read: only
+    the headers are used.
     """
     header = hdul[0].header
     if header.get('NAXIS1', 0) > 0:
@@ -47,12 +56,39 @@ def image_header(hdul):
         hdu = hdul[1]
     except IndexError:
         return header
+    if (isinstance(hdu, fits.ImageHDU)
+            and not isinstance(hdu, fits.CompImageHDU)):
+        return _main_extension_header(header, hdul)
     if not isinstance(hdu, fits.CompImageHDU):
         return header
     image = hdu.header
     if 'EXTEND' in header and 'EXTEND' not in image:
         image = image.copy()
         image['EXTEND'] = header['EXTEND']
+    return image
+
+
+def _main_extension_header(header, hdul):
+    """
+    Copy of the empty primary `header` with NAXIS and NAXISn taken from the
+    first ImageHDU of hdul[1:] with NAXIS >= 1. `header` itself is not
+    modified. Returns `header` when no such extension exists.
+    """
+    data = next((ext for ext in hdul[1:]
+                 if isinstance(ext, fits.ImageHDU)
+                 and not isinstance(ext, fits.CompImageHDU)
+                 and ext.header.get('NAXIS', 0) >= 1), None)
+    if data is None:
+        return header
+    naxis = data.header['NAXIS']
+    image = header.copy()
+    for key in [k for k in image
+                if k.startswith('NAXIS') and k[5:].isdigit()]:
+        del image[key]
+    image['NAXIS'] = naxis
+    for axis in reversed(range(1, naxis + 1)):
+        image.insert('NAXIS', (f'NAXIS{axis}', data.header[f'NAXIS{axis}']),
+                     after=True)
     return image
 
 

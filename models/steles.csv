@@ -1,0 +1,69 @@
+KWS2026A,Mandatory,INSTRUME,Default,Example,Type,Nullable,Allowed_Values,Comment
+INSTMODE,y,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,robocam,splusinst,steles",,PHOTOMETRY,String,TRUE,,Technique used during the observation
+DETECTOR,y,"robocam,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,splusinst,steles",,QHY600M,string,FALSE,,Name of the detector
+CCDTEMP,n,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,splusinst,steles",,,float,TRUE,"range:-180,25",CCD temperature (deg C)
+NEXTEND,n,steles,,2,integer,TRUE,,Number of extensions
+SOFTVER,n,steles,,,string,TRUE,,Software version
+HDR_REV,n,steles,,16.2,string,TRUE,,Header revision
+UTSHUT,n,steles,,2026-10-09T20:43:42.682,string,TRUE,,"Shutter open time, local time (America/Santiago)"
+DARKTIME,n,steles,,,float,TRUE,,Dark time (s)
+INTEG,n,steles,,,float,TRUE,,Integrator time (usec)
+CCDSUM,n,steles,,1 1,string,TRUE,,Binning in x y
+NAMPSXY,n,steles,,2 1,string,TRUE,,Number of amplifiers in x y
+NAMPS,n,steles,,2,integer,TRUE,,Number of amplifiers
+NCCDS,n,steles,,1,integer,TRUE,,Number of CCDs
+FRAMTIME,n,steles,,46.69,float,TRUE,,Detector read time (s)
+PIXSIZE1,n,steles,,15.0,float,TRUE,,Unbinned pixel size for axis 1 (microns)
+PIXSIZE2,n,steles,,15.0,float,TRUE,,Unbinned pixel size for axis 2 (microns)
+DEWAR,n,steles,,SOI Dewar,string,TRUE,,Dewar identification
+CONTROLR,n,steles,,Leach III,string,TRUE,,Controller identification
+DHETEMP,n,steles,,22.38,float,TRUE,,Electronics temperature (deg C)
+NECKTEMP,n,steles,,-150.95,float,TRUE,,Fill neck temperature (deg C)
+CCDTEM,n,steles,,-109.71,float,TRUE,,"CCD temperature (deg C), as written by STELES (copied to CCDTEMP)"
+HEATER,n,steles,,-3.69,float,TRUE,,Heater (V)
+DHELVP,n,steles,,15.28,float,TRUE,,+16 V power supply (V)
+DHELVN,n,steles,,-14.77,float,TRUE,,-16 V power supply (V)
+DHEHVP,n,steles,,36.47,float,TRUE,,36 V power supply (V)
+DEWPRESS,n,steles,,1.26e-07,float,TRUE,,Dewar pressure (gauge 1)
+FIRMWARE,n,steles,,/home/steles/dsp/BLUE44/tim_2us.lod,string,TRUE,,Timing board lod software
+TEMPENV,n,steles,,5.72,float,TRUE,,Environment temperature (deg C)
+ST_CHNNL,n,steles,,BLUE,string,TRUE,"BLUE,RED",STELES channel (arm): BLUE or RED
+ST_KPRSM,n,steles,,0.0,float,TRUE,,K-prism position (deg)
+ST_KPRSV,n,steles,,0.0,float,TRUE,,K-prism speed (deg/s)
+ST_SLITW,n,steles,,0.8 arcsec,string,TRUE,,Slit width
+ST_SLITH,n,steles,,8.0 arcsec,string,TRUE,,Slit height
+ST_FOCUS,n,steles,,13.57,float,TRUE,,Focus relay position (mm)
+CAL_MIRR,n,steles,,F,boolean,TRUE,,Calibration mirror in the beam (T=in/F=out)
+CAL_SHUT,n,steles,,F,boolean,TRUE,,Calibration shutter (T=open/F=closed)
+CAL_HLGN,n,steles,,F,boolean,TRUE,,Halogen lamp (T=on/F=off)
+CAL_DEUT,n,steles,,F,boolean,TRUE,,Deuterium lamp (T=on/F=off)
+CAL_THAR,n,steles,,F,boolean,TRUE,,ThAr lamp (T=on/F=off)
+CAL_Q20W,n,steles,,lamp_Quartz-20W,string,TRUE,,"Quartz 20W lamp status (unreliable, same value in every frame)"
+ID,n,steles,,_UNDEF_],string,TRUE,,ID
+OBSERVAT,n,steles,,SOAR,string,TRUE,,Origin of data (observatory)
+INSTRUM,n,steles,,STELES,string,TRUE,,"Instrument, as written by STELES (copied to INSTRUME)"
+MJD,n,steles,,61322.98869,float,TRUE,,"MJD at exposure start, from DATE-OBS (original in HIERARCH ORIG MJD)"
+JD,n,steles,,,float,TRUE,,JD of observation start (old header template only)
+DATEOBS,n,steles,,,string,TRUE,,Date of TCS coords (old header template only)
+CHANNEL,n,steles,,RED,string,TRUE,,STELES channel (old header template only)
+UT,n,steles,,23:43:42.410,string,TRUE,,UT of the TCS coordinates
+OBSRA,n,steles,,22:57:42.338,string,TRUE,,RA of the object (HH:MM:SS)
+OBSDEC,n,steles,,-29:37:35.772,string,TRUE,,Dec of the object (DD:MM:SS)
+TELRA,n,steles,,22:57:42.338,string,TRUE,,RA of the telescope (HH:MM:SS)
+TELDEC,n,steles,,-29:37:35.772,string,TRUE,,Dec of the telescope (DD:MM:SS)
+EPOCH,n,steles,,2000.0,float,TRUE,,Epoch of the coordinates (copied to EQUINOX)
+HA,n,steles,,-02:42:30.361,string,TRUE,,Hour angle (copied to TCSHA)
+SIDEREAL,n,steles,,20:15:11.977,string,TRUE,,Sidereal time (copied to LST)
+TELAZ,n,steles,,99.59753,float,TRUE,,Telescope azimuth (deg)
+TELEL,n,steles,,54.26272,float,TRUE,,Telescope elevation (deg)
+ZD,n,steles,,0.0,float,TRUE,,Zenith distance (deg)
+IPA,n,steles,,0.0,float,TRUE,,Instrument position angle (deg)
+PARALL,n,steles,,-101.418,float,TRUE,,Parallactic angle (deg)
+M3POS,n,steles,,0.0,float,TRUE,,M3 position
+WDATE,n,steles,,2026-10-09T23:43:33,string,TRUE,,Weather data date
+WINDSP,n,steles,,17.71416,float,TRUE,,Wind speed
+WINDIR,n,steles,,354.5,float,TRUE,,Wind direction (deg)
+OUTTEMP,n,steles,,5.075,float,TRUE,,Outside temperature (deg C) (copied to EXTTEMP)
+INTTEMP,n,steles,,5.951,float,TRUE,,Inside temperature (deg C)
+ATPRESS,n,steles,,737.0,float,TRUE,,Atmospheric pressure (mb) (copied to PRESSURE)
+SEEING,n,steles,,-1.0,float,TRUE,,Seeing monitor (arcsec); -1 = no measurement

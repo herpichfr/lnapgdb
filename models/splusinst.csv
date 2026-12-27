@@ -1,9 +1,9 @@
 KWS2026A,Mandatory,INSTRUME,Default,Example,Type,Nullable,Allowed_Values,Comment
-INSTMODE,y,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,robocam,splusinst",,PHOTOMETRY,String,TRUE,,Technique used during the observation
+INSTMODE,y,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,robocam,splusinst,steles",,PHOTOMETRY,String,TRUE,,Technique used during the observation
 FILTER,y,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,robocam,splusinst",,V,String,TRUE,,Filter name
 CCDSERN,n,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,robocam,splusinst",,Dummy SN,string,TRUE,,CCD serial number
-DETECTOR,y,"robocam,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,splusinst",,QHY600M,string,FALSE,,Name of the detector
-CCDTEMP,n,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,splusinst",,,float,TRUE,"range:-180,25",CCD temperature (deg C)
+DETECTOR,y,"robocam,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,splusinst,steles",,QHY600M,string,FALSE,,Name of the detector
+CCDTEMP,n,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,splusinst,steles",,,float,TRUE,"range:-180,25",CCD temperature (deg C)
 PLATESCL,n,"cam1,cam2,cam4,cam3,coude,cassegrain,meade40,musicos,splusinst",,0.68,float,TRUE,"range:0,inf",Plate scale in arcsec/pixel
 FWHEEL,n,"robocam,splusinst",,CenterLine Filter Wheel,string,TRUE,,Filter Wheel Model
 SHUTTER,n,"sparc4,splusinst",,,string,TRUE,"Open,Closed",Shutter mode

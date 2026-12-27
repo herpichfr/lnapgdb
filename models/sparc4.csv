@@ -1,5 +1,5 @@
 KWS2026A,Mandatory,INSTRUME,Default,Example,Type,Nullable,Allowed_Values,Comment
-INSTMODE,y,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,robocam,splusinst",,PHOTOMETRY,String,TRUE,,Technique used during the observation
+INSTMODE,y,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,robocam,splusinst,steles",,PHOTOMETRY,String,TRUE,,Technique used during the observation
 SYNCMODE,n,sparc4,,,String,TRUE,"SYNC,ASYNC",Synchronization across channels at start of acq
 INSTROT,n,sparc4,,GUIDEANG,float,TRUE,,Instrument rotator angle in degrees
 FILTER,y,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,robocam,splusinst",,V,String,TRUE,,Filter name
@@ -30,7 +30,7 @@ FINALLIN,n,sparc4,,,integer,TRUE,,Final line (pix)
 FINALCOL,n,sparc4,,,integer,TRUE,,Final column (pix)
 SHUTTER,n,"sparc4,splusinst",,,string,TRUE,"Open,Closed",Shutter mode
 COOLER,n,sparc4,,,boolean,TRUE,"true,false",CCD cooler on: T or F
-CCDTEMP,n,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,splusinst",,,float,TRUE,"range:-180,25",CCD temperature (deg C)
+CCDTEMP,n,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,splusinst,steles",,,float,TRUE,"range:-180,25",CCD temperature (deg C)
 TGTEMP,n,sparc4,,,integer,TRUE,"range:-80,25",CCD target temperature (deg C)
 TEMPST,n,sparc4,,,string,TRUE,"TEMPERATURE_OFF,TEMPERATURE_NOT_REACHED,TEMPERATURE_NOT_STABILIZED,TEMPERATURE_STABILIZED",CCD temperature status
 FRAMETRF,n,sparc4,,,boolean,TRUE,"true,false",Frame transfer on: T or F

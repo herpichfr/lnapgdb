@@ -198,9 +198,8 @@
     {
         "colname": "TELFOCUS",
         "mandatory": "n",
-        "datatype": "integer",
-        "allowed_values": "range:0,inf",
-        "description": "Telescope focus position (arbitrary units)"
+        "datatype": "float",
+        "description": "Telescope focus position (arbitrary units; may be negative)"
     },
     {
         "colname": "TCSHA",

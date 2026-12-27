@@ -51,7 +51,7 @@ def build_models(db_schema):
     """
     Build a fresh declarative Base and the PrimaryTable/Sparc4/Echarpe/
     Robocam/Cam1/Cam2/Cam4/Cam3/Coude/Cassegrain/LhiresIII/Meade40/Musicos/
-    CamIV/SplusInst classes bound to the given schema. Each call creates its own Base,
+    CamIV/SplusInst/Steles classes bound to the given schema. Each call creates its own Base,
     so calling this more than once (e.g. with different schemas) does not
     collide with a previous call's table/mapper registry.
     """
@@ -273,6 +273,17 @@ def build_models(db_schema):
             'polymorphic_identity': 'splusinst'
         }
 
+    class Steles(PrimaryTable):
+        __tablename__ = 'steles'
+        __table_args__ = {'schema': db_schema}
+
+        id = Column(Integer, ForeignKey(f'{db_schema}.primary_table.id',
+                                        ondelete='CASCADE'), primary_key=True)
+
+        __mapper_args__ = {
+            'polymorphic_identity': 'steles'
+        }
+
     return SimpleNamespace(
         Base=Base,
         PrimaryTable=PrimaryTable,
@@ -290,6 +301,7 @@ def build_models(db_schema):
         Musicos=Musicos,
         CamIV=CamIV,
         SplusInst=SplusInst,
+        Steles=Steles,
     )
 
 
@@ -503,6 +515,34 @@ def _sync_ccdtemp(conn, db_schema):
         print('No integer "CCDTEMP" column found: nothing to retype.')
 
 
+def _sync_telfocus(conn, db_schema):
+    """
+    Retype "TELFOCUS" to double precision, on the open transaction `conn`, in
+    every base table of db_schema where it is still an integer type
+    (smallint/integer/bigint). The table set is read from information_schema,
+    not hardcoded. A column that is already double precision/real/numeric is
+    not touched.
+
+    Idempotent: a second run finds no integer "TELFOCUS" and executes nothing.
+    """
+    tables = conn.execute(text(
+        'SELECT c.table_name FROM information_schema.columns c '
+        'JOIN information_schema.tables t '
+        'ON t.table_schema = c.table_schema AND t.table_name = c.table_name '
+        "WHERE c.table_schema = :schema AND t.table_type = 'BASE TABLE' "
+        "AND c.column_name = 'TELFOCUS' "
+        "AND c.data_type IN ('smallint', 'integer', 'bigint') "
+        'ORDER BY c.table_name'), {'schema': db_schema}).scalars().all()
+    for name in tables:
+        statement = (f'ALTER TABLE {db_schema}.{_quote_ident(name)} '
+                     f'ALTER COLUMN "TELFOCUS" TYPE double precision '
+                     f'USING "TELFOCUS"::double precision;')
+        print(f"Executing: {statement}")
+        conn.execute(text(statement))
+    if not tables:
+        print('No integer "TELFOCUS" column found: nothing to retype.')
+
+
 def _sync_platescl(conn, db_schema):
     """
     Drop NOT NULL from "PLATESCL", on the open transaction `conn`, in every
@@ -562,6 +602,9 @@ def sync_schema(engine, db_schema):
     - drop NOT NULL from "PLATESCL" in every table of the schema where it is
       still NOT NULL (cam1, cam2, cam4): the models made it nullable. The
       tables are found in information_schema, not hardcoded. Idempotent.
+    - retype "TELFOCUS" to double precision: the model made it float without
+      a range on 2026-12-26 because SOAR (STELES) writes negative, fractional
+      focus values (e.g. -1279.47); values preserved; idempotent.
     """
     alter_statements = [
         f'ALTER TABLE {db_schema}.primary_table ADD COLUMN IF NOT EXISTS ra_deg  double precision;',
@@ -588,6 +631,7 @@ def sync_schema(engine, db_schema):
         _sync_file_identity(conn, db_schema)
         _sync_ccdtemp(conn, db_schema)
         _sync_platescl(conn, db_schema)
+        _sync_telfocus(conn, db_schema)
 
     # NOTE: CREATE INDEX CONCURRENTLY cannot run inside a transaction block,
     # so it needs a connection with autocommit rather than the default
@@ -600,7 +644,7 @@ def sync_schema(engine, db_schema):
 
     print("Schema sync complete: ra_deg/dec_deg columns and indexes are present, UTDATE is varchar, EQUINOX is nullable, "
           "FILENAME is not unique, raw_path is unique, CCDTEMP is double precision, FOCEXP is present, "
-          "PLATESCL is nullable.")
+          "PLATESCL is nullable, TELFOCUS is double precision.")
 
 
 def backfill_coords(engine, db_schema, batch_size=5000):
@@ -728,7 +772,7 @@ def main():
                         models.Robocam, models.Cam1, models.Cam2, models.Cam4,
                         models.Cam3, models.Coude, models.Cassegrain,
                         models.LhiresIII, models.Meade40, models.Musicos,
-                        models.CamIV, models.SplusInst]:
+                        models.CamIV, models.SplusInst, models.Steles]:
         add_columns_from_json(table_class)
         print(f"Added columns from JSON for table: {table_class.__tablename__}")
 

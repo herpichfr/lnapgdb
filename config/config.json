@@ -75,10 +75,18 @@
       "failed_directory": "$SPLUSINST_FAILED_PATH",
       "model_name": "splusinst.json",
       "legacy": true
+    },
+    "steles": {
+      "name": "STELES",
+      "description": "STELES echelle spectrograph (blue and red arms) of the SOAR telescope at Cerro Pachon",
+      "raw_data_directory": "$STELES_PATH",
+      "failed_directory": "$STELES_FAILED_PATH",
+      "model_name": "steles.json",
+      "legacy": true
     }
   },
 
   "reporting": {
-    "instruments": ["sparc4", "cam1", "cam2", "cam4", "splusinst"]
+    "instruments": ["sparc4", "cam1", "cam2", "cam4", "splusinst", "steles"]
   }
 }
