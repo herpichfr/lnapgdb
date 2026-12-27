@@ -278,3 +278,108 @@ def test_cli_dry_run_counts_vanished_files(tmp_path, capsys):
     assert 'Skipped as vanished: 1.' in out and '1 row(s)' in out
     assert na.main(command + ['--no-exists-check']) == 0
     assert '2 row(s)' in capsys.readouterr().out
+
+
+def test_sweep_roots(monkeypatch):
+    for name, value in (('SWEEP_SOURCE', 'raw/a'), ('SWEEP_OWN', '/mnt/b/'),
+                        ('SWEEP_NESTED', '/mnt/b/sub'),
+                        ('SWEEP_SIBLING', '/mnt/b2'), ('SWEEP_EXTRA', '/mnt/c')):
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv('SWEEP_UNSET', raising=False)
+    instruments = {name: {'raw_data_directory': f'$SWEEP_{name}'}
+                   for name in ('OWN', 'NESTED', 'SIBLING', 'UNSET')}
+    config = {
+        'data_root': '/data',
+        'sources': {'s': {'raw_data_directory': '$SWEEP_SOURCE',
+                          'instruments': ['cam1']}},
+        'instruments': dict(instruments, cam1={}),
+        'sweep_roots': ['$SWEEP_EXTRA', '$SWEEP_OWN', '$SWEEP_UNSET']}
+    assert na.sweep_roots(config) == [
+        '/data/raw/a', '/mnt/b', '/mnt/b2', '/mnt/c']
+
+
+NOW = 1_800_000_000
+
+
+def put(path, age_days=30):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b'')
+    os.utime(path, (NOW - age_days * 86400,) * 2)
+    return str(path)
+
+
+def test_sweep_rows(tmp_path):
+    night = tmp_path / '20260315'
+    archived = put(night / 'archived.fits')
+    known = put(night / 'known.fits')
+    everything = {archived, known, put(night / 'young.fits', age_days=1),
+                  put(night / 'obs.txt')}
+    for name in ('lost.fits', 'twin.fits.gz', 'head.hdr', 'bundle.zip'):
+        everything.add(put(night / name))
+    put(tmp_path / '.hidden' / 'h.fits')
+    (night / 'link.fits').symlink_to(archived)
+    everything.add(str(night / 'link.fits'))
+
+    skipped = []
+    rows, seen = na.sweep_rows(tmp_path, {archived}, {known}, NOW,
+                               skipped=skipped)
+    assert reasons(rows) == {
+        'lost.fits': na.NEVER_INGESTED, 'twin.fits.gz': na.NEVER_INGESTED,
+        'head.hdr': na.NEVER_INGESTED, 'bundle.zip': na.NOT_FITS}
+    assert seen == everything
+    assert sorted(skipped) == [str(tmp_path / '.hidden'),
+                               str(night / 'link.fits')]
+    assert (rows[0]['location'], rows[0]['month']) == (str(night), 3)
+
+
+def test_sweep_rows_leaves_an_unmounted_share_alone(tmp_path):
+    share = tmp_path / 'share'
+    share.mkdir()
+    skipped = []
+    assert na.sweep_rows(tmp_path, set(), set(), NOW, mounts={str(share)},
+                         skipped=skipped) == ([], set())
+    assert skipped == [str(share)]
+
+
+def test_sweep_records_new_files_and_forgets_vanished(tmp_path, monkeypatch,
+                                                      capsys):
+    lost = put(tmp_path / 'root' / 'lost.fits')
+    root = str(tmp_path / 'root')
+    share = tmp_path / 'root' / 'share'
+    share.mkdir()
+    (tmp_path / 'empty').mkdir()
+    known = {f'{root}/gone.fits', f'{share}/offline.fits'}
+    written, forgotten = [], []
+    monkeypatch.setattr(na, 'make_engine', lambda: 'engine')
+    monkeypatch.setattr(na, '_mount_points', lambda: {str(share)})
+    monkeypatch.setattr(na, 'load_recorded', lambda *a: (set(), known))
+    monkeypatch.setattr(na, 'record', lambda engine, schema, rows:
+                        written.extend(rows))
+    monkeypatch.setattr(na, 'forget', lambda engine, schema, paths:
+                        forgotten.extend(paths) or len(paths))
+    monkeypatch.setattr(na, 'prune', lambda *a: 0)
+
+    assert na.main(['sweep', '--root', root, str(tmp_path / 'empty')]) == 0
+    assert [os.path.join(r['location'], r['name']) for r in written] == [lost]
+    assert forgotten == [f'{root}/gone.fits']
+    out = capsys.readouterr().out
+    assert f'{tmp_path}/empty: skipped, not reachable' in out
+    assert '1 new row(s), 1 vanished row(s) removed' in out
+
+
+def test_sweep_dry_run(tmp_path, capsys):
+    put(tmp_path / 'a.fits')
+    assert na.main(['sweep', '--root', str(tmp_path), '--dry-run']) == 0
+    assert '1 file(s) seen, 1 new row(s)' in capsys.readouterr().out
+
+
+def test_sweep_skip_drops_only_the_named_roots():
+    config = {
+        'data_root': '/',
+        'sweep_skip': ['Robocam', 's'],
+        'sources': {'s': {'raw_data_directory': '/mnt/s'}},
+        'instruments': {
+            'robocam': {'raw_data_directory': '/mnt/r'},
+            'nested': {'raw_data_directory': '/mnt/r/sub'},
+            'other': {'raw_data_directory': '/mnt/s/sub'}}}
+    assert na.sweep_roots(config) == ['/mnt/r/sub', '/mnt/s/sub']

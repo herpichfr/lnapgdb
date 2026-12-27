@@ -1,0 +1,17 @@
+[Unit]
+Description=lnapgdb sweep of the raw roots: record in not_archived the files nothing else listed
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Dropbox/lnapgdb
+Environment=TMPDIR=/ssdsto1/data/mnt
+# env.sh exports the raw-data roots. The sweep reads file names and dates only,
+# never the files, and skips the roots that are not reachable. It writes the
+# schema set by db_schema in config/config.json.
+ExecStart=/bin/bash -c '. credentials/env.sh && exec %h/py313/bin/python -m lnapgdb.not_archived sweep'
+# Backstop in case a run hangs
+TimeoutStartSec=12h
+MemoryMax=8G
+MemorySwapMax=4G

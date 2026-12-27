@@ -13,6 +13,11 @@ refusals as they run. The load-* commands read what was already logged:
     python -m lnapgdb.not_archived load-legacy --state DB [--root /mnt/legacy]
     python -m lnapgdb.not_archived prune
 
+sweep walks the raw roots and records the files that nothing else listed (the
+watcher skips some silently); a systemd timer runs it every six months:
+
+    python -m lnapgdb.not_archived sweep [--root DIR ...]
+
 Every load ends with a prune, which removes the rows of files that are in
 primary_table. load-issues also leaves out, and removes, the files that no
 longer exist (renamed or deleted since they were logged). With --dry-run
@@ -24,6 +29,7 @@ import re
 import csv
 import sys
 import json
+import time
 import logging
 import sqlite3
 import argparse
@@ -43,7 +49,9 @@ from sqlalchemy.exc import SQLAlchemyError
 try:
     from .log_utils import ensure_not_root
     from .model import build_models, get_db_credentials
-    from .ingest_report import reject_reason
+    from .ingest_report import reject_reason, _like_escape
+    from .fits_io import has_fits_extension, is_header_only
+    from .sources import resolve_sources, iter_instrument_directories
 except ImportError:
     # Allow running this file directly without the package having been
     # installed, by putting the repo root on sys.path and importing lnapgdb
@@ -51,7 +59,9 @@ except ImportError:
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from lnapgdb.log_utils import ensure_not_root
     from lnapgdb.model import build_models, get_db_credentials
-    from lnapgdb.ingest_report import reject_reason
+    from lnapgdb.ingest_report import reject_reason, _like_escape
+    from lnapgdb.fits_io import has_fits_extension, is_header_only
+    from lnapgdb.sources import resolve_sources, iter_instrument_directories
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -62,6 +72,9 @@ TEXT_NOTE_EXTENSIONS = frozenset(
 REASON_LIMIT = 1000
 BATCH = 1000
 NO_REASON = '(reason not recorded)'
+NEVER_INGESTED = 'never ingested (found by the sweep)'
+NOT_FITS = 'not a FITS file (found by the sweep)'
+_PACKED_RE = re.compile(r'\.(gz|bz2|z)$', re.IGNORECASE)
 
 # NOTE: the legacy night folders are named with Portuguese months.
 _MONTHS = {name: number for number, name in enumerate(
@@ -521,6 +534,167 @@ def synced_paths(state_db, root=None):
 
 
 # --------------------------------------------------------------------------
+# Disk sweep
+# --------------------------------------------------------------------------
+
+def sweep_roots(config):
+    """
+    The raw roots of every source and instrument of `config`, resolved as in
+    lnapgdb.sources, plus those of the optional 'sweep_roots' list. Roots with
+    an unset $VARIABLE, repeats and roots inside another one are left out, as
+    are the roots of the sources and instruments named in 'sweep_skip'.
+    """
+    skip = {str(name).lower() for name in config.get('sweep_skip') or []}
+    # NOTE: dropped before anything else, so that a skipped root never hides
+    # another one nested in it.
+    config = dict(config, **{
+        section: {name: entry
+                  for name, entry in (config.get(section) or {}).items()
+                  if str(name).lower() not in skip}
+        for section in ('sources', 'instruments')})
+    roots = [source['directory']
+             for source in resolve_sources(config).values()]
+    for _, own in iter_instrument_directories(config):
+        roots.extend(own)
+    for entry in config.get('sweep_roots') or []:
+        entry = os.path.expandvars(entry)
+        if entry:
+            roots.append(os.path.normpath(
+                os.path.join(config.get('data_root', ''), entry)))
+    roots = list(dict.fromkeys(root for root in roots if '$' not in root))
+    return [root for root in roots
+            if not any(root != other
+                       and root.startswith(other.rstrip('/') + '/')
+                       for other in roots)]
+
+
+def _is_fits_like(name):
+    """A FITS or .hdr name, compressed or not."""
+    name = _PACKED_RE.sub('', name)
+    return has_fits_extension(name) or is_header_only(name)
+
+
+def sweep_rows(root, archived, known, now, min_age_days=2, mounts=(),
+               skipped=None, timeout=10.0):
+    """
+    (rows, seen) of the files under `root`: the rows to add, and the
+    'location/name' of every file there. No row for a file that is in
+    `archived` (raw_path strings) or already in `known` ('location/name'),
+    younger than `min_age_days` at `now`, or a text file or note.
+
+    What is not looked into is appended to `skipped`, so that its rows are
+    not taken for vanished files: hidden directories, symbolic links, mounts
+    of `mounts` that do not answer and whatever cannot be read.
+    """
+    rows, seen = [], set()
+    skipped = [] if skipped is None else skipped
+    newest = now - min_age_days * 86400
+    folders = [os.path.abspath(str(root))]
+    while folders:
+        folder = folders.pop()
+        try:
+            with os.scandir(folder) as listing:
+                entries = list(listing)
+        except OSError as e:
+            print(f'Cannot scan {folder}: {type(e).__name__}', flush=True)
+            skipped.append(folder)
+            continue
+        for entry in entries:
+            path = entry.path
+            # NOTE: probed before any stat, which would hang on a dead mount.
+            if path in mounts and not _responds(path, timeout):
+                print(f'{path}: skipped, not reachable', flush=True)
+                skipped.append(path)
+                continue
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    if entry.name.startswith('.'):
+                        skipped.append(path)
+                    else:
+                        folders.append(path)
+                    continue
+                key = '/'.join(_key(path))
+                seen.add(key)
+                if entry.is_symlink():
+                    skipped.append(path)
+                    continue
+                if (not entry.is_file(follow_symlinks=False)
+                        or path in archived or key in known
+                        or is_text_or_note(entry.name)
+                        or entry.stat(follow_symlinks=False).st_mtime > newest):
+                    continue
+            except OSError as e:
+                print(f'Cannot read {path}: {type(e).__name__}', flush=True)
+                skipped.append(path)
+                continue
+            rows.append(make_row(path, NEVER_INGESTED
+                                 if _is_fits_like(entry.name) else NOT_FITS))
+    return rows, seen
+
+
+def load_recorded(engine, schema, root):
+    """(archived raw_path, known 'location/name') of the files under `root`."""
+    if not re.fullmatch(r'[A-Za-z_]\w*', schema):
+        raise ValueError(f'invalid schema name: {schema!r}')
+    root = root.rstrip('/')
+    params = {'root': root, 'under': _like_escape(root) + '/%'}
+    with engine.connect() as conn:
+        archived = {path for (path,) in conn.execute(text(
+            f'SELECT raw_path FROM {schema}.primary_table '
+            "WHERE raw_path LIKE :under ESCAPE '!'"), params)}
+        known = {f'{location}/{name}' for location, name in conn.execute(text(
+            f'SELECT location, name FROM {schema}.not_archived '
+            "WHERE location = :root OR location LIKE :under ESCAPE '!'"),
+            params)}
+    return archived, known
+
+
+def sweep(args, schema):
+    """The sweep command; returns the exit status."""
+    if args.root:
+        roots = [os.path.abspath(root) for root in args.root]
+    else:
+        with open(REPO_ROOT / 'config' / args.config) as f:
+            roots = sweep_roots(json.load(f))
+    if not roots:
+        print('No root to sweep (is credentials/env.sh sourced?)')
+        return 1
+
+    mounts = _mount_points()
+    try:
+        engine = None if args.dry_run else make_engine()
+        for root in roots:
+            if not _responds(root, 10.0):
+                print(f'{root}: skipped, not reachable', flush=True)
+                continue
+            print(f'{root}: scanning', flush=True)
+            archived, known = ((set(), set()) if engine is None
+                               else load_recorded(engine, schema, root))
+            skipped = []
+            rows, seen = sweep_rows(root, archived, known, time.time(),
+                                    args.min_age_days, mounts, skipped)
+            below = tuple(path + '/' for path in skipped)
+            vanished = [path for path in known - seen
+                        if path not in skipped and not path.startswith(below)]
+            removed = 0
+            if engine is not None:
+                record(engine, schema, rows)
+                removed = forget(engine, schema, vanished)
+            print(f'{root}: {len(seen)} file(s) seen, {len(rows)} new row(s), '
+                  f'{removed} vanished row(s) removed', flush=True)
+        if engine is None:
+            print('Dry run: the database was neither read nor written.')
+        else:
+            print(f'Pruned: {prune(engine, schema)}.')
+    except SQLAlchemyError as e:
+        # NOTE: the type only: the message can name the server and the user.
+        print(f'Database operation failed: {type(e).__name__} (has the table '
+              f'been created? python -m lnapgdb.model -s {schema})')
+        return 1
+    return 0
+
+
+# --------------------------------------------------------------------------
 # Command line
 # --------------------------------------------------------------------------
 
@@ -555,6 +729,14 @@ def parse_args(argv=None):
         help='Load the legacy header sync state')
     legacy.add_argument('--state', required=True)
     legacy.add_argument('--root', default='/mnt/legacy')
+    walk = commands.add_parser(
+        'sweep', parents=[common],
+        help='Record the files of the raw roots that nothing else listed')
+    walk.add_argument('--root', nargs='+', action='extend',
+                      help='Directories to sweep (default: the raw roots of '
+                           'the config file)')
+    walk.add_argument('--min-age-days', type=float, default=2,
+                      help='Leave younger files to the ingestion (default: 2)')
     return parser.parse_args(argv)
 
 
@@ -610,6 +792,8 @@ def main(argv=None):
     ensure_not_root()
     schema = resolve_schema(args.config, args.schema)
     print(f'Using database schema: {schema}')
+    if args.command == 'sweep':
+        return sweep(args, schema)
 
     rows, stale = [], []  # to write, to delete
     if args.command != 'prune':

@@ -330,8 +330,40 @@ without connecting to the database. Every load ends with a prune.
 SELECT reason, count(*) FROM dev.not_archived GROUP BY reason ORDER BY 2 DESC;
 ```
 
-A file that no tool ever lists (for instance a `.fits.gz` in a raw root that
-only the watcher reads) has no row.
+#### Disk sweep
+
+The watcher skips some files silently (older night folders, files present
+before its first start, other extensions such as `.fits.gz`). `sweep` walks the
+raw roots of every source and instrument of the config file and records each
+file that is neither in `primary_table` nor already in `not_archived`, as
+`never ingested (found by the sweep)` or `not a FITS file (found by the
+sweep)`. A reason recorded before is kept. It also removes the rows of files
+that are gone, and prunes.
+
+```bash
+. credentials/env.sh   # raw-data mount points
+python -m lnapgdb.not_archived sweep --dry-run          # count only
+python -m lnapgdb.not_archived sweep
+python -m lnapgdb.not_archived sweep --root /some/dir   # these roots only
+```
+
+A root, or a mount inside one, that does not answer or is not mounted is
+skipped and its rows are kept. Hidden directories and symbolic links are not
+followed. Files modified in the last `--min-age-days` (2) are left to the
+ingestion. With `--dry-run` the database is not read either, so the count
+includes the files already archived. More roots can be listed in an optional
+`sweep_roots` key of the config file (a list of `$VARIABLE` strings). The
+sources and instruments named in `sweep_skip` are not swept (`robocam`, whose
+folder holds processing products and has no ingestion running).
+
+`deploy/systemd/lnapgdb-not-archived-sweep.{service,timer}` runs it on 1 March
+and 1 September (the peak hosts are off from December to February). Install:
+
+```bash
+cp deploy/systemd/lnapgdb-not-archived-sweep.* ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now lnapgdb-not-archived-sweep.timer
+```
 
 ### 📧 Daily ingestion report
 

@@ -1,6 +1,7 @@
 {
   "db_schema": "dev",
   "data_root": "/",
+  "sweep_skip": ["robocam"],
 
   "sources": {
     "bc060": {

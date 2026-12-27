@@ -1,0 +1,10 @@
+[Unit]
+Description=Start the lnapgdb not_archived sweep on 1 March and 1 September
+
+[Timer]
+# NOTE: the peak hosts are off from December to February.
+OnCalendar=*-03,09-01 03:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
