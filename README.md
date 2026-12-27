@@ -250,6 +250,46 @@ window has ended instead of waiting for the next one) and `--state-file PATH`
 (JSON checkpoint file; without it the watcher starts from the newest file as
 before).
 
+#### STELES daily ingestion (`lnapgdb-ingest-steles`)
+
+`deploy/systemd/lnapgdb-ingest-steles.{service,timer}` runs
+`resources/ingest_steles_daily.py` once a day, at 09:30. The job lists
+`$STELES_PATH/<YYYYMMDD>/*.fits`, takes the files that have no STELES row in
+schema `dev`, converts their headers **in place**
+(`resources/adapt_data_steles.py`, the exception authorised for
+`/mnt/sto01/SOAR/raw`), ingests them with `observation_manager --test` and
+checks that each one now has a row. A file modified less than 15 minutes ago
+(`--settle-minutes`) may still be being copied and is left for the next run.
+The job exits with status 1, leaving the unit failed, when a conversion fails,
+a converted file has no row or the ingestion returns an error.
+
+STELES has no `lnapgdb-ingest@` instance: the frames must be converted before
+they are ingested, and the watcher ingests continuously from 09:00 to 16:00,
+so a frame copied in during the day would be ingested unconverted.
+
+Install:
+
+```bash
+cp deploy/systemd/lnapgdb-ingest-steles.* ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now lnapgdb-ingest-steles.timer
+```
+
+To run it by hand, start with a dry run, which reads the files and the database
+but converts and ingests nothing:
+
+```bash
+. credentials/env.sh   # $STELES_PATH
+python resources/ingest_steles_daily.py --dry-run
+systemctl --user start lnapgdb-ingest-steles.service   # the real run
+```
+
+The job logs to the journal (`journalctl --user -u lnapgdb-ingest-steles`) and
+to `~/logs/steles_daily_ingest.log`; the log of `observation_manager` goes to
+`~/logs/lnapgdb_ingest_steles.log`. A `--db-schema` other than the `db_schema`
+of `config/config.json` is accepted only with `--dry-run`, because
+`observation_manager` writes to the schema set in that file.
+
 ### 📧 Daily ingestion report
 
 `python -m lnapgdb.ingest_report` (or `lnapgdb-ingest-report`) builds the

@@ -1,0 +1,18 @@
+[Unit]
+Description=lnapgdb daily ingestion of STELES: convert the new raw frames in place, then ingest them
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Dropbox/lnapgdb
+Environment=TMPDIR=/ssdsto1/data/mnt
+# env.sh exports $STELES_PATH, the raw-data root. The job runs once and exits:
+# the frames must be converted before they are ingested, so STELES is not
+# watched by lnapgdb-ingest@. A non-zero exit leaves the unit failed, and the
+# next run takes again the frames still missing from the database.
+ExecStart=/bin/bash -c '. credentials/env.sh && exec %h/py313/bin/python resources/ingest_steles_daily.py'
+# Backstop in case a run hangs
+TimeoutStartSec=4h
+MemoryMax=8G
+MemorySwapMax=4G
