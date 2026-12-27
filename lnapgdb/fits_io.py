@@ -1,15 +1,24 @@
 """
 How lnapgdb recognises FITS files on disk and which header it reads from them,
-for plain files and for fpack tile-compressed ones (.fits.fz, or a bare .fz).
+for plain files, for fpack tile-compressed ones (.fits.fz, or a bare .fz) and
+for header-only files (.hdr, the header of a legacy frame with no data unit).
 """
 
+import contextlib
 import os
+import warnings
 
 from astropy.io import fits
+from astropy.utils.exceptions import AstropyUserWarning
 
 FITS_EXTENSIONS = frozenset({'.fits', '.fit', '.fts'})
 # NOTE: fpack appends this to the name of the file it compresses.
 COMPRESSION_SUFFIX = '.fz'
+# NOTE: a .hdr is the adapted header of a legacy frame, written as a bare
+# header block (ending in END, no data unit) although NAXIS/NAXISn describe
+# the original image. Its CHECKSUM/DATASUM describe the source frame (adapted
+# header + original data, which is not in the file), not the .hdr itself.
+HEADER_ONLY_SUFFIX = '.hdr'
 
 
 def has_fits_extension(name, extensions=FITS_EXTENSIONS):
@@ -24,6 +33,25 @@ def has_fits_extension(name, extensions=FITS_EXTENSIONS):
 def is_compressed_name(name):
     """True when the file name (str or Path) ends in '.fz', in any case."""
     return str(name).lower().endswith(COMPRESSION_SUFFIX)
+
+
+def is_header_only(name):
+    """True when the file name (str or Path) ends in '.hdr', in any case."""
+    return str(name).lower().endswith(HEADER_ONLY_SUFFIX)
+
+
+@contextlib.contextmanager
+def open_header_only(path):
+    """
+    fits.open() of a header-only '.hdr' file without checksum verification,
+    with the 'File may have been truncated' warning silenced (there is no
+    data unit, by design).
+    """
+    with warnings.catch_warnings():
+        warnings.filterwarnings('ignore', message='File may have been truncated',
+                                category=AstropyUserWarning)
+        with fits.open(path, checksum=False) as hdul:
+            yield hdul
 
 
 def image_header(hdul):
@@ -93,6 +121,13 @@ def _main_extension_header(header, hdul):
 
 
 def read_image_header(path):
-    """image_header() of the file `path`, without checksum verification."""
+    """
+    image_header() of the file `path`, without checksum verification. For a
+    '.hdr' file the header is read with open_header_only(); other files are
+    opened as before.
+    """
+    if is_header_only(path):
+        with open_header_only(path) as hdul:
+            return image_header(hdul)
     with fits.open(path) as hdul:
         return image_header(hdul)

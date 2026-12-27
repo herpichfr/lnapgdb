@@ -83,6 +83,55 @@
       "failed_directory": "$STELES_FAILED_PATH",
       "model_name": "steles.json",
       "legacy": true
+    },
+    "cam3": {
+      "name": "CAM3",
+      "description": "Photometric Camera #3",
+      "failed_directory": "$LEGACY_FAILED_PATH",
+      "model_name": "cam3.json",
+      "legacy": true
+    },
+    "camiv": {
+      "name": "CAMIV",
+      "description": "CamIV near-infrared camera",
+      "failed_directory": "$LEGACY_FAILED_PATH",
+      "model_name": "camiv.json",
+      "legacy": true
+    },
+    "cassegrain": {
+      "name": "CASSEGRAIN",
+      "description": "Cassegrain spectrograph",
+      "failed_directory": "$LEGACY_FAILED_PATH",
+      "model_name": "cassegrain.json",
+      "legacy": true
+    },
+    "coude": {
+      "name": "COUDE",
+      "description": "Coude spectrograph of the 1.60 m telescope",
+      "failed_directory": "$LEGACY_FAILED_PATH",
+      "model_name": "coude.json",
+      "legacy": true
+    },
+    "lhiresiii": {
+      "name": "LHIRESIII",
+      "description": "LhiresIII spectrograph",
+      "failed_directory": "$LEGACY_FAILED_PATH",
+      "model_name": "lhiresiii.json",
+      "legacy": true
+    },
+    "meade40": {
+      "name": "MEADE40",
+      "description": "Camera of the 40 cm Meade telescope",
+      "failed_directory": "$LEGACY_FAILED_PATH",
+      "model_name": "meade40.json",
+      "legacy": true
+    },
+    "musicos": {
+      "name": "MUSICOS",
+      "description": "MUSICOS fibre-fed echelle spectrograph",
+      "failed_directory": "$LEGACY_FAILED_PATH",
+      "model_name": "musicos.json",
+      "legacy": true
     }
   },
 

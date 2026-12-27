@@ -23,7 +23,8 @@ try:
     from .log_utils import setup_logging, get_log_dir, ensure_not_root
     from .coords import ra_to_degrees, dec_to_degrees, angle_to_degrees
     from .sources import instrument_raw_directories, resolve_sources
-    from .fits_io import image_header, is_compressed_name, read_image_header
+    from .fits_io import (image_header, is_compressed_name, is_header_only,
+                          open_header_only, read_image_header)
 except ImportError:
     # Allow running this file directly without the package having been
     # installed, by putting the repo root on sys.path and importing lnapgdb
@@ -34,6 +35,7 @@ except ImportError:
     from lnapgdb.coords import ra_to_degrees, dec_to_degrees, angle_to_degrees
     from lnapgdb.sources import instrument_raw_directories, resolve_sources
     from lnapgdb.fits_io import (image_header, is_compressed_name,
+                                 is_header_only, open_header_only,
                                  read_image_header)
 
 logger = logging.getLogger("lnapgdb")
@@ -866,10 +868,16 @@ class DataCollector:
         try:
             # NOTE: no checksum verification of a compressed file: it would
             # load every HDU and read the whole compressed data unit, while
-            # only the header is used here.
-            with fits.open(file,
-                           checksum=not is_compressed_name(file)) as hdul:
-                header = image_header(hdul)
+            # only the header is used here. A .hdr's CHECKSUM/DATASUM cover
+            # the source frame (adapted header + original data, not in the
+            # file), so they cannot be verified here either.
+            if is_header_only(file):
+                with open_header_only(file) as hdul:
+                    header = image_header(hdul)
+            else:
+                with fits.open(file,
+                               checksum=not is_compressed_name(file)) as hdul:
+                    header = image_header(hdul)
         except Exception as e:
             logger.error(f"Error opening file '{file}': {e}")
             return {
