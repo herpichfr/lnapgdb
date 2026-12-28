@@ -18,3 +18,4 @@ DETECTOR,y,"robocam,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,music
 READMODE,n,"cam1,cam2,cam4,cam3,coude,cassegrain,meade40,musicos",,Image,string,TRUE,,Readout Mode
 READTIME,n,"cam1,cam2,cam4,cam3,coude,cassegrain,meade40,musicos",,1.00E-06,float,TRUE,,Pixel readout time
 PLATESCL,n,"cam1,cam2,cam4,cam3,coude,cassegrain,meade40,musicos,splusinst",,0.68,float,TRUE,"range:0,inf",Plate scale in arcsec/pixel
+GRATING,n,"coude,cassegrain",,600,string,TRUE,,Diffraction grating (lines/mm); blank when unknown

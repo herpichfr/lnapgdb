@@ -116,5 +116,11 @@
         "datatype": "float",
         "allowed_values": "range:0,inf",
         "description": "Plate scale in arcsec/pixel"
+    },
+    {
+        "colname": "GRATING",
+        "mandatory": "n",
+        "datatype": "string",
+        "description": "Diffraction grating (lines/mm); blank when unknown"
     }
 ]
