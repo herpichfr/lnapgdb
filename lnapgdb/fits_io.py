@@ -131,3 +131,95 @@ def read_image_header(path):
             return image_header(hdul)
     with fits.open(path) as hdul:
         return image_header(hdul)
+
+
+# NOTE: FITS blocks are 2880 bytes of 36 cards of 80 characters.
+FITS_BLOCK = 2880
+FITS_CARD = 80
+GZIP_MAGIC = b'\x1f\x8b'
+
+
+def _read_header(f, start, size):
+    """
+    (cards, end) of the header whose first block is at `start`: `cards` maps
+    each keyword to its card image up to END, `end` is the offset of the data
+    unit. (None, short) when the file (of `size` bytes) ends inside a header
+    block, `short` being the offset of that block.
+    """
+    cards = {}
+    pos = start
+    while True:
+        if pos + FITS_BLOCK > size:
+            return None, pos
+        f.seek(pos)
+        block = f.read(FITS_BLOCK)
+        pos += FITS_BLOCK
+        for i in range(0, FITS_BLOCK, FITS_CARD):
+            card = block[i:i + FITS_CARD].decode('latin-1')
+            keyword = card[:8].strip()
+            if keyword == 'END':
+                return cards, pos
+            cards[keyword] = card
+
+
+def _int_card(cards, keyword, default=None):
+    """Integer value of `keyword` (columns 11-30), `default` when absent."""
+    card = cards.get(keyword)
+    if card is None:
+        if default is None:
+            raise KeyError(keyword)
+        return default
+    return int(card[10:30].strip())
+
+
+def truncation(path):
+    """
+    None when the file `path` is complete or cannot be checked, else
+    (actual_size, required_size) in bytes when it is shorter than its headers
+    require. The headers of every HDU are read, no data unit is loaded: the
+    required size is the end of the data of the last HDU, its final padding
+    left out, so a writer that omits that padding is not flagged.
+
+    Not checked: a header-only '.hdr', a gzip file, a file not starting with
+    SIMPLE, and any file whose header cannot be parsed (never raises).
+    """
+    name = str(path)
+    if is_header_only(name):
+        return None
+    try:
+        with open(name, 'rb') as f:
+            if f.read(2) == GZIP_MAGIC:
+                return None
+            f.seek(0)
+            if f.read(8) != b'SIMPLE  ':
+                return None
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            start = 0
+            while True:
+                cards, end = _read_header(f, start, size)
+                if cards is None:
+                    return size, end + FITS_BLOCK
+                naxis = _int_card(cards, 'NAXIS', 0)
+                data = 0
+                if naxis:
+                    count = 1
+                    for axis in range(1, naxis + 1):
+                        count *= _int_card(cards, f'NAXIS{axis}')
+                    data = (abs(_int_card(cards, 'BITPIX'))
+                            // 8 * _int_card(cards, 'GCOUNT', 1)
+                            * (_int_card(cards, 'PCOUNT', 0) + count))
+                required = end + data
+                padded = end + (data + FITS_BLOCK - 1) // FITS_BLOCK * FITS_BLOCK
+                if padded >= size:
+                    break
+                f.seek(padded)
+                if f.read(8) != b'XTENSION':
+                    # NOTE: trailing junk after the last HDU: the file is complete.
+                    return None
+                start = padded
+    except (OSError, ValueError, KeyError):
+        return None
+    if size < required:
+        return size, required
+    return None

@@ -365,6 +365,10 @@ function Download {
 # rewrite in place the headers of the images copied by this run (TELESCOP=T80S,
 # INSTRUME=SPLUSINST, ...), only when they went into the archive. The converter
 # is idempotent and leaves pixel data untouched; failures are logged.
+# the images the converter could not convert are recorded in the not_archived
+# table (schema dev) and left out of COPIED, so IngestImages never gets them;
+# the converter's output (one line per file, FAILED<TAB>-<TAB>path<TAB>reason
+# for a failed one) is kept in LOG_DIR only when some file failed.
 function ConvertHeaders {
     [ "${#COPIED[@]}" -eq 0 ] && return 0
     if [ "$(realpath -m "$BASEDIR")" != "$ARCHIVE" ]; then
@@ -372,11 +376,46 @@ function ConvertHeaders {
         return 0
     fi
     Log INFO - Converting the headers of ${#COPIED[@]} image\(s\) to the lnapgdb splusinst model
-    if "$CONVERTER_PY" "$CONVERTER" --apply --log "$CONVERT_LOG" "${COPIED[@]}"; then
+    local stamp out tsv tag path reason img f kept skip rc
+    stamp=$(date '+%Y%m%d-%H%M%S')
+    out=$LOG_DIR/t80s_convert_$stamp.out
+    tsv=$LOG_DIR/t80s_convert_failed_$stamp.tsv
+    "$CONVERTER_PY" "$CONVERTER" --apply --log "$CONVERT_LOG" "${COPIED[@]}" | tee "$out"
+    rc=${PIPESTATUS[0]}
+    CONVERT_FAILED_PATHS=()
+    while IFS=$'\t' read -r tag _ path reason; do
+        [ "$tag" = FAILED ] || continue
+        CONVERT_FAILED_PATHS+=("$path")
+        printf '%s\tconversion failed: %s\n' "$path" "$reason" >> "$tsv"
+    done < "$out"
+    if [ "${#CONVERT_FAILED_PATHS[@]}" -gt 0 ]; then
+        kept=()
+        for img in "${COPIED[@]}"; do
+            skip=0
+            for f in "${CONVERT_FAILED_PATHS[@]}"; do
+                [ "$img" = "$f" ] && skip=1
+            done
+            [ "$skip" -eq 0 ] && kept+=("$img")
+        done
+        COPIED=("${kept[@]}")
+        # NOTE: as IngestImages, in a transient unit, never from this shell's scope
+        if systemd-run --user --wait --quiet --collect --expand-environment=no \
+            -p WorkingDirectory="$LNAPGDB_DIR" --setenv=TMPDIR="$LNAPGDB_TMPDIR" \
+            /bin/bash -c '. credentials/env.sh && exec "$2" -m lnapgdb.not_archived record --schema dev --from "$1"' \
+            record "$tsv" "$LNAPGDB_PYTHON"; then
+            Log INFO - ${#CONVERT_FAILED_PATHS[@]} image\(s\) failed header conversion, recorded in not_archived
+        else
+            Log WARNING - Could not record the ${#CONVERT_FAILED_PATHS[@]} image\(s\) that failed header conversion in not_archived: see $tsv
+        fi
+    fi
+    if [ "$rc" -eq 0 ]; then
         Log INFO - Headers converted
     else
         Log WARNING - Header conversion failed for some images: see $CONVERT_LOG
         CONVERT_FAILED=1
+    fi
+    if [ "${#CONVERT_FAILED_PATHS[@]}" -eq 0 ]; then
+        rm -f "$out"
     fi
 }
 

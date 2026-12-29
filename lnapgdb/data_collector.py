@@ -24,7 +24,7 @@ try:
     from .coords import ra_to_degrees, dec_to_degrees, angle_to_degrees
     from .sources import instrument_raw_directories, resolve_sources
     from .fits_io import (image_header, is_compressed_name, is_header_only,
-                          open_header_only, read_image_header)
+                          open_header_only, read_image_header, truncation)
 except ImportError:
     # Allow running this file directly without the package having been
     # installed, by putting the repo root on sys.path and importing lnapgdb
@@ -36,7 +36,7 @@ except ImportError:
     from lnapgdb.sources import instrument_raw_directories, resolve_sources
     from lnapgdb.fits_io import (image_header, is_compressed_name,
                                  is_header_only, open_header_only,
-                                 read_image_header)
+                                 read_image_header, truncation)
 
 logger = logging.getLogger("lnapgdb")
 
@@ -843,6 +843,11 @@ class DataCollector:
         the same dict avoid reloading it. When None, a fresh cache is used
         for this call only.
 
+        A truncated file (shorter than its headers require, see
+        fits_io.truncation()) is rejected before the file is opened and before
+        any instrument check, with an ERROR, and the rejection is attributed
+        to `expected_instrument`.
+
         Every returned dict carries 'issues': the WARNING/ERROR/CRITICAL
         messages emitted while processing this file, as {'level', 'message'}
         dicts (see _IssueRecorder).
@@ -864,6 +869,20 @@ class DataCollector:
 
         logger.debug(f"Processing file: {file}")
         raw_full_filename = os.path.abspath(file)
+
+        truncated = truncation(file)
+        if truncated:
+            actual, required = truncated
+            logger.error(
+                f"File '{file}' is truncated: {actual:,} of {required:,} bytes; "
+                f"not ingested.")
+            return {
+                'error': True,
+                'file': file,
+                'instrument_name': expected_instrument,
+                'issues': recorder.issues,
+                **of_source
+            }
 
         try:
             # NOTE: no checksum verification of a compressed file: it would

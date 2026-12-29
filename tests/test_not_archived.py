@@ -3,6 +3,7 @@ lnapgdb.not_archived: what is recorded and how it is read back from the logs
 and sync states (no database).
 """
 
+import io
 import os
 import json
 import sqlite3
@@ -383,3 +384,27 @@ def test_sweep_skip_drops_only_the_named_roots():
             'nested': {'raw_data_directory': '/mnt/r/sub'},
             'other': {'raw_data_directory': '/mnt/s/sub'}}}
     assert na.sweep_roots(config) == ['/mnt/r/sub', '/mnt/s/sub']
+
+
+def test_rows_from_tsv(capsys):
+    text = ('# refused by the T80S conversion\n'
+            '\n'
+            '/ssdsto1/raw/t80s/20260101/a.fits\tconversion failed: truncated\n'
+            'no tab on this line\n'
+            '/ssdsto1/raw/t80s/20260101/obslog.txt\tnote\n'
+            '/ssdsto1/raw/t80s/20260102/b.fits\treason with\ta tab\n')
+    rows = na.rows_from_tsv(io.StringIO(text))
+    assert reasons(rows) == {
+        'a.fits': 'conversion failed: truncated',
+        'b.fits': 'reason with\ta tab'}
+    assert rows[0]['location'] == '/ssdsto1/raw/t80s/20260101'
+    assert rows[0]['day'] == 1
+    assert 'Line 4: no tab' in capsys.readouterr().out
+
+
+def test_cli_record_dry_run(tmp_path, capsys):
+    listing = tmp_path / 'failed.tsv'
+    listing.write_text('/r/night/a.fits\tconversion failed: bad header\n')
+    assert na.main(['record', '--from', str(listing), '--dry-run']) == 0
+    out = capsys.readouterr().out
+    assert '1 row(s)' in out and 'Dry run' in out

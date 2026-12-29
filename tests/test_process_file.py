@@ -1,6 +1,8 @@
 """End-to-end process_file on the tracked real SPARC4 file."""
 
+import numpy as np
 import pytest
+from astropy.io import fits
 
 from lnapgdb.data_collector import DataCollector, resolve_exclusion_rules
 from conftest import SPARC4_FILE
@@ -64,3 +66,40 @@ def test_process_file_without_a_model_cache(result):
     assert not outcome.get('error')
     assert outcome['primary'] == result['primary']
     assert outcome['instrument'] == result['instrument']
+
+
+
+def test_truncated_file_is_rejected_before_the_instrument_check(tmp_path):
+    """A truncated frame is refused as truncated, not as another instrument's frame."""
+    path = tmp_path / 'truncated.fits'
+    hdu = fits.PrimaryHDU(np.zeros((100, 100), dtype='int16'))
+    hdu.header['INSTRUME'] = 'T80Cam'
+    hdu.writeto(path)
+    path.write_bytes(path.read_bytes()[:-1000])
+    outcome = DataCollector.process_file(
+        str(path), instrument_models_cache={},
+        expected_instrument='splusinst')
+    assert outcome['error'] is True
+    assert outcome['instrument_name'] == 'splusinst'
+    errors = [issue['message'] for issue in outcome['issues']
+              if issue['level'] == 'ERROR']
+    assert any('is truncated' in message for message in errors)
+    assert not any('this run ingests only' in message
+                   for message in errors)
+
+
+def test_truncated_checksum_file_is_not_reported_as_unopenable(tmp_path):
+    """A truncated file with CHECKSUM is refused as truncated, before fits.open fails on it."""
+    path = tmp_path / 'checksum.fits'
+    hdu = fits.PrimaryHDU(np.zeros((100, 100), dtype='int16'))
+    hdu.header['INSTRUME'] = 'T80Cam'
+    fits.HDUList([hdu]).writeto(path, checksum=True)
+    path.write_bytes(path.read_bytes()[:-1000])
+    outcome = DataCollector.process_file(
+        str(path), instrument_models_cache={},
+        expected_instrument='splusinst')
+    assert outcome['error'] is True
+    assert outcome['instrument_name'] == 'splusinst'
+    messages = [issue['message'] for issue in outcome['issues']]
+    assert any('is truncated' in m for m in messages)
+    assert not any('Error opening file' in m for m in messages)

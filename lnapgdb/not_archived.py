@@ -11,6 +11,7 @@ refusals as they run. The load-* commands read what was already logged:
     python -m lnapgdb.not_archived load-issues --dir ~/logs/ingest_issues
     python -m lnapgdb.not_archived load-pipeline --state DB --logs DIR
     python -m lnapgdb.not_archived load-legacy --state DB [--root /mnt/legacy]
+    python -m lnapgdb.not_archived record --from FILE|- (lines: path<TAB>reason)
     python -m lnapgdb.not_archived prune
 
 sweep walks the raw roots and records the files that nothing else listed (the
@@ -523,6 +524,27 @@ def rows_from_legacy_state(state_db, root='/mnt/legacy'):
     return rows
 
 
+def rows_from_tsv(stream):
+    """
+    Rows (make_row) of the `path<TAB>reason` lines of `stream`. Blank lines and
+    lines starting with '#' are skipped; a line without a tab is skipped with
+    a printed warning naming its line number.
+    """
+    rows = []
+    for number, line in enumerate(stream, 1):
+        line = line.rstrip('\r\n')
+        if not line.strip() or line.startswith('#'):
+            continue
+        path, tab, reason = line.partition('\t')
+        if not tab:
+            print(f'Line {number}: no tab between path and reason; skipped.')
+            continue
+        row = make_row(path, reason)
+        if row:
+            rows.append(row)
+    return rows
+
+
 def synced_paths(state_db, root=None):
     """
     Source paths a sync state marks SYNCED: their old rows are dropped, since
@@ -737,6 +759,11 @@ def parse_args(argv=None):
                            'the config file)')
     walk.add_argument('--min-age-days', type=float, default=2,
                       help='Leave younger files to the ingestion (default: 2)')
+    record = commands.add_parser(
+        'record', parents=[common],
+        help='Record the refused files listed in a path<TAB>reason file')
+    record.add_argument('--from', dest='source', required=True,
+                        help="File of path<TAB>reason lines, or '-' for stdin")
     return parser.parse_args(argv)
 
 
@@ -783,6 +810,11 @@ def load(args):
             raise FileNotFoundError(args.logs)
         return (rows_from_pipeline_state(args.state, args.logs),
                 synced_paths(args.state))
+    if args.command == 'record':
+        if args.source == '-':
+            return rows_from_tsv(sys.stdin), []
+        with open(args.source, encoding='utf-8') as f:
+            return rows_from_tsv(f), []
     return (rows_from_legacy_state(args.state, args.root),
             synced_paths(args.state, args.root))
 
