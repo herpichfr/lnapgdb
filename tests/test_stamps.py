@@ -589,6 +589,21 @@ def test_reachable_gives_up_on_a_hang(tmp_path, monkeypatch):
     assert not st.reachable(str(tmp_path), timeout=0.5)
 
 
+def test_frame_root_is_the_share_folder_of_an_unlisted_mount(tmp_path):
+    path = '/mnt/sparc4/win_sparc4acs2/20250610/x.fits'
+    assert st.frame_root(path, set()) == '/mnt/sparc4/win_sparc4acs2'
+    assert st.frame_root(path, {'/mnt/sparc4/win_sparc4acs2'}) == (
+        '/mnt/sparc4/win_sparc4acs2')
+    assert st.frame_root('/mnt/sto01/T80S/2025/x.fits', {'/mnt/sto01'}) == (
+        '/mnt/sto01')
+    assert st.frame_root('/a/b/c.fits', set()) == '/a/b'
+    # An unmounted share is an empty folder under a folder that is not empty.
+    share = tmp_path / 'sparc4' / 'win_sparc4acs2'
+    share.mkdir(parents=True)
+    assert not st.reachable(str(share))
+    assert st.reachable(str(share.parent))
+
+
 _POOL = '''
 import json, sys
 from lnapgdb import stamps as st

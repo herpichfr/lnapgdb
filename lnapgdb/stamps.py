@@ -951,8 +951,19 @@ def legacy_root(config):
 
 
 def frame_root(raw_path, points):
-    """The directory to probe before reading `raw_path`."""
-    return _mount_root(raw_path, points)
+    """
+    The directory to probe before reading `raw_path`: its deepest mount point,
+    else its first three components. The third is the share folder of a mount
+    that is not listed (a commented-out fstab line, as
+    /mnt/sparc4/win_sparc4acs2 while the peak is off): empty, it reads as not
+    reachable, and its frames are left for later instead of being marked
+    missing. not_archived._mount_root keeps two components for its own use.
+    """
+    root = _mount_root(raw_path, points)
+    if root in points:
+        return root
+    parents = Path(os.path.abspath(str(raw_path))).parents
+    return str(parents[max(len(parents) - 4, 0)])
 
 
 # --------------------------------------------------------------------------
