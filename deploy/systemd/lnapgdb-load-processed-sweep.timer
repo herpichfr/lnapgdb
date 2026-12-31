@@ -1,0 +1,10 @@
+[Unit]
+Description=Start the lnapgdb processed-data sweep once a day
+
+[Timer]
+OnCalendar=*-*-* 14:00:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

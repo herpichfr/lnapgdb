@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# The processed-data loader (lnapgdb.load_processed) in a systemd unit of its
+# own, as robo43 calls it (db.loader_command) after each night:
+#
+#     load-processed <manifest.json>
+#
+# Any other argument of the loader works too (--status, --resolve -s dev, ...).
+# The exit status is that of the loader: 0 loaded or already loaded, 1 manifest
+# rejected, 2 usage or database error (also when the unit cannot be started).
+#
+# `load-processed --in-unit ...` is the part that runs inside the unit: it
+# reads credentials/env.sh and execs the loader. A service that is a unit
+# already (the sweep) calls it directly. env.sh is read there and not passed
+# through systemd-run, so that no credential is shown in the unit's properties.
+set -euo pipefail
+
+readonly TMP=/ssdsto1/data/tmp
+
+fail() {
+    printf 'load-processed: %s\n' "$1" >&2
+    exit 2
+}
+
+self=$(readlink -f -- "${BASH_SOURCE[0]}")
+repo=$(dirname -- "$(dirname -- "$(dirname -- "$self")")")
+
+if [[ ${1-} == --in-unit ]]; then
+    shift
+    [[ -r $repo/credentials/env.sh ]] ||
+        fail "cannot read $repo/credentials/env.sh"
+    here=$PWD
+    cd -- "$repo"
+    set +eu
+    # shellcheck source=/dev/null
+    . credentials/env.sh
+    sourced=$?
+    set -euo pipefail
+    ((sourced == 0)) || fail "credentials/env.sh failed"
+    cd -- "$here"
+    command -v -- "${LNAPGDB_PYTHON-}" >/dev/null ||
+        fail "LNAPGDB_PYTHON is not set, or not a program (credentials/env.sh)"
+    # After env.sh, which sets its own.
+    export TMPDIR=$TMP
+    # This repository, whatever the working directory holds.
+    export PYTHONSAFEPATH=1
+    export PYTHONPATH=$repo${PYTHONPATH:+:$PYTHONPATH}
+    export PYTHONUNBUFFERED=1
+    exec "$LNAPGDB_PYTHON" -m lnapgdb.load_processed "$@"
+fi
+
+# Unset e.g. under cron.
+if [[ -z ${XDG_RUNTIME_DIR-} ]]; then
+    XDG_RUNTIME_DIR=/run/user/$(id -u)
+    export XDG_RUNTIME_DIR
+fi
+command -v systemd-run >/dev/null || fail "systemd-run is not installed"
+systemctl --user show --property=Version >/dev/null 2>&1 ||
+    fail "the user systemd instance is not reachable (check XDG_RUNTIME_DIR; \
+for jobs without a session: loginctl enable-linger)"
+
+# For the unit name: the night of the manifest, if a path has one.
+night=cli
+for argument in "$@"; do
+    if [[ $argument =~ (^|/)([0-9]{8})(/|$) ]]; then
+        night=${BASH_REMATCH[2]}
+    fi
+done
+unit=lnapgdb-load-processed-$night-$(date +%Y%m%dT%H%M%S)-$$
+
+exec systemd-run --user --wait --pipe --collect --same-dir \
+    --expand-environment=no --unit="$unit" \
+    -p MemoryMax=16G -p MemorySwapMax=8G --setenv=TMPDIR="$TMP" \
+    -- "$self" --in-unit "$@"

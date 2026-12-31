@@ -365,6 +365,98 @@ systemctl --user daemon-reload
 systemctl --user enable --now lnapgdb-not-archived-sweep.timer
 ```
 
+### Processed data loader (`load-processed`)
+
+`python -m lnapgdb.load_processed` loads what robo43 delivers (a night
+directory with its `manifest.json`) into the processed tables; see
+`docs/DESIGN-processed-loader.md` for the tables and the load rules. It is
+started in two ways: by robo43 after each night, and by a daily sweep that
+loads whatever that missed.
+
+Set the root of the delivered nights (robo43 `delivery.archive_root`) in
+`credentials/env.sh`; `processed.output_roots` of `config/config.json` names
+the variable:
+
+```bash
+export LNAPGDB_PROCESSED_ROOT=/path/to/delivered/nights
+```
+
+**The wrapper** `deploy/bin/load-processed` runs the loader in a transient
+systemd user unit (`lnapgdb-load-processed-<night>-<time>-<pid>`,
+`MemoryMax=16G`, `MemorySwapMax=8G`, `TMPDIR=/ssdsto1/data/tmp`), after reading
+`credentials/env.sh` of its own repository. It takes the loader's arguments,
+waits, and returns its exit status: 0 loaded or already loaded, 1 manifest
+rejected, 2 usage or database error, or no user systemd instance. A job that
+runs without a login session needs `loginctl enable-linger`.
+
+To have robo43 call it, set in the robo43 configuration used for the deliveries
+(an absolute path: robo43 runs no shell, so `~` and `$VARIABLES` are not
+expanded):
+
+```toml
+[db]
+loader_command = "/absolute/path/to/lnapgdb/deploy/bin/load-processed"
+```
+
+robo43 calls `<loader_command> <manifest.json>`, waits for it and only logs the
+exit status.
+
+**The daily sweep** `deploy/systemd/lnapgdb-load-processed-sweep.{service,timer}`
+runs `load-processed --sweep` at 14:00 (up to 30 minutes later). It loads every
+unloaded manifest of every night under the output roots, skips the nights
+without a `manifest.json` and the roots that do not answer, goes on after a
+night that fails, runs `--resolve`, removes the `load_processed_*` directories
+that killed loaders left in `TMPDIR` and warns when the disk of the source
+tablespace has less than 20 % free. The unit is left failed when a manifest is
+rejected, something fails or a path is skipped, an output root that does not
+exist yet included.
+
+Install (the service expects the repository in `~/Dropbox/lnapgdb`):
+
+```bash
+cp deploy/systemd/lnapgdb-load-processed-sweep.* ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now lnapgdb-load-processed-sweep.timer
+```
+
+By hand:
+
+```bash
+deploy/bin/load-processed --status
+deploy/bin/load-processed /path/to/night          # one night
+systemctl --user start lnapgdb-load-processed-sweep.service
+journalctl --user -u lnapgdb-load-processed-sweep
+```
+
+The output of the wrapper goes to the terminal (or to the caller), not to the
+journal.
+
+#### Releases
+
+A release is a named set of products, their catalogues and polarimetry
+sequences. Once frozen it never changes, and its files and sources are kept.
+
+```bash
+deploy/bin/load-processed --release dr1 -s dev --dry-run \
+    --select night=20260101-20260131 instrument=SPLUSINST
+deploy/bin/load-processed --release dr1 -s dev --description "First release" \
+    --select night=20260101-20260131 instrument=SPLUSINST
+deploy/bin/load-processed --releases -s dev
+deploy/bin/load-processed --freeze dr1 -s dev --dry-run
+deploy/bin/load-processed --freeze dr1 -s dev
+deploy/bin/load-processed --drop-release dr1 -s dev   # only if not frozen
+```
+
+`--select` takes `night=` (nights or ranges), `instrument=`, `programme=`
+(`PROPID`) and `telescope=`. Values are separated by commas. Running
+`--release` again adds to the release and takes newer versions.
+
+`--freeze` refuses a release with a missing or changed file, a catalogue
+without all its sources, or a frame (or sequence input) without a raw frame.
+`--allow-unlinked` accepts the last one. It then makes the views `release_dr1_frames`,
+`release_dr1_sources` and, with polarimetry, `release_dr1_sequences`. The web
+roles have no access to them.
+
 ### 📧 Daily ingestion report
 
 `python -m lnapgdb.ingest_report` (or `lnapgdb-ingest-report`) builds the

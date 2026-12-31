@@ -2,6 +2,11 @@
   "db_schema": "dev",
   "data_root": "/",
   "sweep_skip": ["robocam"],
+  "processed": {"schemas": ["dev"], "source_tablespace": "lnapgdb_proc",
+                "output_roots": ["$LNAPGDB_PROCESSED_ROOT"]},
+  "stamps": {"directory": "$LNAPGDB_STAMPS_PATH",
+             "legacy_archive_directory": "$LEGACY_ARCHIVE_PATH",
+             "schemas": ["dev"]},
 
   "sources": {
     "bc060": {
