@@ -1,7 +1,7 @@
 KWS2026A,Mandatory,INSTRUME,Default,Example,Type,Nullable,Allowed_Values,Comment
-INSTMODE,y,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,robocam,splusinst,steles",,PHOTOMETRY,String,TRUE,,Technique used during the observation
-DETECTOR,y,"robocam,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,camiv,splusinst,steles",,QHY600M,string,FALSE,,Name of the detector
-CCDTEMP,n,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,splusinst,steles",,,float,TRUE,"range:-180,25",CCD temperature (deg C)
+INSTMODE,y,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,eucalyptus,camiv,robocam,splusinst,steles",,PHOTOMETRY,String,TRUE,,Technique used during the observation
+DETECTOR,y,"robocam,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,eucalyptus,camiv,splusinst,steles",,QHY600M,string,FALSE,,Name of the detector
+CCDTEMP,n,"sparc4,cam1,cam2,cam4,cam3,coude,cassegrain,lhiresiii,meade40,musicos,eucalyptus,splusinst,steles",,,float,TRUE,"range:-180,25",CCD temperature (deg C)
 NEXTEND,n,steles,,2,integer,TRUE,,Number of extensions
 SOFTVER,n,steles,,,string,TRUE,,Software version
 HDR_REV,n,steles,,16.2,string,TRUE,,Header revision

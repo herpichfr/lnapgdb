@@ -133,6 +133,13 @@
       "failed_directory": "$LEGACY_FAILED_PATH",
       "model_name": "musicos.json",
       "legacy": true
+    },
+    "eucalyptus": {
+      "name": "Eucalyptus",
+      "description": "Eucalyptus integral field unit spectrograph",
+      "failed_directory": "$LEGACY_FAILED_PATH",
+      "model_name": "eucalyptus.json",
+      "legacy": true
     }
   },
 

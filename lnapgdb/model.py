@@ -52,7 +52,7 @@ def build_models(db_schema):
     """
     Build a fresh declarative Base and the PrimaryTable/Sparc4/Echarpe/
     Robocam/Cam1/Cam2/Cam4/Cam3/Coude/Cassegrain/LhiresIII/Meade40/Musicos/
-    CamIV/SplusInst/Steles classes bound to the given schema. Each call creates its own Base,
+    CamIV/SplusInst/Steles/Eucalyptus classes bound to the given schema. Each call creates its own Base,
     so calling this more than once (e.g. with different schemas) does not
     collide with a previous call's table/mapper registry.
     NotArchived, the list of files that were not ingested, is built too: it
@@ -254,6 +254,17 @@ def build_models(db_schema):
             'polymorphic_identity': 'musicos'
         }
 
+    class Eucalyptus(PrimaryTable):
+        __tablename__ = 'eucalyptus'
+        __table_args__ = {'schema': db_schema}
+
+        id = Column(Integer, ForeignKey(f'{db_schema}.primary_table.id',
+                                        ondelete='CASCADE'), primary_key=True)
+
+        __mapper_args__ = {
+            'polymorphic_identity': 'eucalyptus'
+        }
+
     class CamIV(PrimaryTable):
         __tablename__ = 'camiv'
         __table_args__ = {'schema': db_schema}
@@ -317,7 +328,7 @@ def build_models(db_schema):
         Cassegrain=Cassegrain,
         LhiresIII=LhiresIII,
         Meade40=Meade40,
-        Musicos=Musicos,
+        Musicos=Musicos, Eucalyptus=Eucalyptus,
         CamIV=CamIV,
         SplusInst=SplusInst,
         Steles=Steles,
@@ -792,7 +803,8 @@ def main():
                         models.Robocam, models.Cam1, models.Cam2, models.Cam4,
                         models.Cam3, models.Coude, models.Cassegrain,
                         models.LhiresIII, models.Meade40, models.Musicos,
-                        models.CamIV, models.SplusInst, models.Steles]:
+                        models.CamIV, models.SplusInst, models.Steles,
+                        models.Eucalyptus]:
         add_columns_from_json(table_class)
         print(f"Added columns from JSON for table: {table_class.__tablename__}")
 
